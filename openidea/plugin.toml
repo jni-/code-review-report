@@ -12,8 +12,9 @@ icon = "icons/plugin.svg"
 # 1.21: hover-card actions on editor markers; 1.18: dialogs.
 engines.openidea = "^1.21"
 wasm = "dist/plugin.wasm"
-# Started with the IDE so the commented lines of open projects are marked.
-activation = ["on-startup-finished", "on-command:*", "on-view:review"]
+# Started with the IDE so the commented lines of open projects are marked
+# (running a command also starts it).
+activation = ["on-startup-finished", "on-view:review"]
 
 [capabilities]
 # project.read/write: .review.json and review-html/index.html.

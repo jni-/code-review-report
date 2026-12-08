@@ -25,19 +25,18 @@ In the line comment dialog, type to filter the predefined comments, use the
 arrow keys to move in the list and Enter to pick one. `Ctrl+I` toggles
 "important"; in the multi-line dialogs `Ctrl+Enter` confirms.
 
-**Shortcuts:** the IntelliJ plugin's `Ctrl+6/5/4` are "go to bookmark" in
-OpenIDEA's default keymap, and OpenIDEA drops a plugin shortcut that is already
-taken, so this version uses `Ctrl+Alt+Shift+6/5/4`, free in every keymap preset
-of OpenIDEA 0.1.58. To use other keys, rebind the commands in Settings › Keymap
-(search "Code Review").
+**Shortcuts:** the IntelliJ plugin's `Ctrl+6/5/4` are taken in OpenIDEA
+(why is in `plugin.toml`). To use other keys than `Ctrl+Alt+Shift+6/5/4`,
+rebind the commands in Settings › Keymap (search "Code Review").
 
 ## Building and installing
 
-Needs Rust with the `wasm32-wasip2` target (`rustup target add wasm32-wasip2`).
+Needs [rustup](https://rustup.rs): `rust-toolchain.toml` pins the Rust version
+and the `wasm32-wasip2` target, which rustup installs on the first build.
 
 ```sh
 ./package.sh     # → build/ca.ulaval.glo4002.codereview-<version>.oiplugin
-cargo test       # unit tests, mock-IDE tests, parity with the IntelliJ plugin
+cargo test       # unit and mock-IDE tests, parity with the IntelliJ plugin
 ```
 
 Install the package with Settings › Plugins › _Install Plugin from Package
@@ -60,8 +59,9 @@ they need an OpenIDEA source checkout, and its first build is long.
 ```sh
 ./package.sh
 plugin=$PWD
-# Once: an OpenIDEA checkout next to this repository.
-git clone --depth 1 --branch v0.1.58 https://github.com/l0ng-ai/openidea ../../openidea-src
+tag=$(sed -n 's/^openidea-plugin = .*tag = "\(.*\)".*/\1/p' Cargo.toml)
+# Once: an OpenIDEA checkout of the pinned release, next to this repository.
+git clone --depth 1 --branch "$tag" https://github.com/l0ng-ai/openidea ../../openidea-src
 cd ../../openidea-src
 # The tests reuse the fixture of the host's own plugin tests (added once).
 grep -q codereview_e2e crates/ide-host/tests/plugins.rs ||
@@ -70,38 +70,29 @@ grep -q codereview_e2e crates/ide-host/tests/plugins.rs ||
 CODEREVIEW_PACKAGE=$plugin/build/package cargo test -p ide-host --test plugins codereview
 ```
 
-Use the tag that `Cargo.toml` pins. Neither these tests nor `cargo test` run
-the dialog page's script (`web/dialog.js`) or show how things look: check those
-in the IDE.
+Neither these tests nor `cargo test` run the dialog page's script
+(`web/dialog.js`) or show how things look: check those in the IDE.
 
 ### Target API
 
-`Cargo.toml` pins the SDK to the OpenIDEA release `v0.1.58`, which implements
-plugin API **1.21**, and `plugin.toml` requires `engines.openidea = "^1.21"`.
-An IDE implementing an older API refuses the plugin. To move to a newer API,
-change the tag in `Cargo.toml` and `engines.openidea` together. OpenIDEA's
-plugin API is still marked as a preview.
+`Cargo.toml` pins the SDK to an OpenIDEA release and names the plugin API that
+release implements; `engines.openidea` in `plugin.toml` requires that API, so
+an IDE implementing an older one refuses the plugin. To move to a newer API,
+change them together, with the `openidea-plugin` CLI that CI downloads
+(`.github/workflows/build.yml`: its URL and checksum). OpenIDEA's plugin API is
+still marked as a preview.
 
 ## Design
 
-```
-src/
-  model.rs     the review and its operations (port of app/model/*.kt)
-  json.rs      .review.json, in the IntelliJ plugin's exact format
-  context.rs   the selected lines and their snippet (LineContextExtractor.kt)
-  report.rs    the HTML report (HtmlReviewBuilderV2.kt), CSS/JS in report/
-  preview.rs   the tool window's HTML (tool mode of HtmlReviewBuilder.kt)
-  dialogs.rs   what the dialog page and the plugin say to each other
-  text.rs      Kotlin's trimMargin/trimIndent, reproduced exactly
-  ide.rs       review file I/O, gutter icons, editor markers, settings
-  lib.rs       the plugin's entry points: commands, views, events
-web/           the comment dialogs (one page for the four dialogs)
-host-tests/    end-to-end tests in OpenIDEA's real plugin host (see above)
-```
+The module map is in `src/lib.rs`. Next to `src/`:
+
+- `web/`: the comment dialogs, one page for the four of them;
+- `tests/plugin.rs`: the commands, dialogs and tool window against the SDK's
+  mock IDE; `tests/fixtures/`: reviews and the report golden test's files;
+- `host-tests/`: the package in OpenIDEA's own host (see above).
 
 Everything except `ide.rs` and `lib.rs` is plain Rust with no IDE calls.
-`tests/plugin.rs` runs the commands, dialogs and tool window against the
-SDK's mock IDE; `host-tests/` runs the package in OpenIDEA's own host.
+`src/manifest.rs` checks that `plugin.toml` declares what the code uses.
 
 **How the IntelliJ features map to OpenIDEA**
 
@@ -113,7 +104,7 @@ SDK's mock IDE; `host-tests/` runs the package in OpenIDEA's own host.
   plugin instead of the `command:args` URLs the Swing HTML viewer used.
 - *Gutter markers* are `gutter-actions` with the IntelliJ plugin's SVG icons.
   OpenIDEA asks for them again when a file is edited or its editor is shown
-  again (switching back to its tab), not when the review changes, and API 1.21
+  again (switching back to its tab), not when the review changes, and the API
   has no call to ask for a refresh. So commented lines are also marked with
   editor decorations, which the plugin updates as soon as the review changes.
 - *Reloading on window focus* becomes a subscription to changes of

@@ -2,7 +2,7 @@
 # - Run the 'buildPlugin' task and prepare artifact for further tests.
 # - Run 'check' (tests + coverage).
 # - Run Qodana inspections.
-# - Lint, test and package the OpenIDEA plugin (openidea/).
+# - Lint, test, package and check the OpenIDEA plugin (openidea/).
 #
 # Publishing is done locally via sign.sh (see repository root).
 #
@@ -178,25 +178,38 @@ jobs:
             - name: Fetch Sources
               uses: actions/checkout@v7
 
-            # Rust with the WASI preview 2 target the plugin is built for
+            # The toolchain, target and components of openidea/rust-toolchain.toml
             - name: Setup Rust
-              uses: dtolnay/rust-toolchain@stable
+              run: rustup toolchain install
+
+            - name: Cache Rust build
+              uses: Swatinem/rust-cache@v2
               with:
-                  targets: wasm32-wasip2
-                  components: clippy, rustfmt
+                  workspaces: openidea
 
             - name: Check formatting
               run: cargo fmt --check
 
             - name: Lint
-              run: cargo clippy --all-targets -- -D warnings
+              run: cargo clippy --locked --all-targets -- -D warnings
 
             # Unit tests, mock-IDE tests and the parity checks with the IntelliJ plugin
             - name: Run Tests
-              run: cargo test
+              run: cargo test --locked
 
             - name: Build package
               run: ./package.sh
+
+            # Validates the package as OpenIDEA installs it. The CLI comes from
+            # the release Cargo.toml pins; bump its URL and checksum with it.
+            - name: Check package
+              run: |
+                  curl -fsSL -o "$RUNNER_TEMP/openidea-plugin.gz" \
+                      https://github.com/l0ng-ai/openidea/releases/download/v0.1.58/openidea-plugin-linux-x86_64.gz
+                  echo "7704711a5a987826d83a5e98cd8799e801a37d0324142f4c2a8e05a2ae370d1e  $RUNNER_TEMP/openidea-plugin.gz" | sha256sum --check
+                  gunzip "$RUNNER_TEMP/openidea-plugin.gz"
+                  chmod +x "$RUNNER_TEMP/openidea-plugin"
+                  "$RUNNER_TEMP/openidea-plugin" check build/*.oiplugin
 
             - name: Upload package
               uses: actions/upload-artifact@v7
