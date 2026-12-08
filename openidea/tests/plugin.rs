@@ -216,3 +216,27 @@ fn commands_need_a_project() {
 
     assert!(error.to_string().contains("Open a project"));
 }
+
+#[test]
+fn reviews_changed_elsewhere_are_reloaded() {
+    let external = r#"{"id":"r1","lineComments":[],"repeatedComments":[],"generalComments":[{"id":"g1","comment":"From IntelliJ","isImportant":false}]}"#;
+    // Batches without `project` (optional in the API) name the project by their paths.
+    for project in [Some("/project".to_owned()), None] {
+        let (host, mut plugin) = setup();
+        plugin.run_command(command::SHOW_REVIEW, &host.invocation(), None).unwrap();
+        host.add_file(json::REVIEW_FILE, external);
+
+        let changed = openidea_plugin::FilesChanged {
+            project,
+            generation: None,
+            created: Vec::new(),
+            modified: vec!["/project/.review.json".into()],
+            removed: Vec::new(),
+        };
+        plugin.handle_events(&[openidea_plugin::Event::FilesChanged(changed)], &host.invocation());
+
+        let view = plugin.render(REVIEW_VIEW, None, &host.invocation()).unwrap();
+        let openidea_plugin::views::Body::Html(html) = view.body else { panic!("an html body") };
+        assert!(html.contains("From IntelliJ"), "{html}");
+    }
+}

@@ -324,8 +324,20 @@ impl Plugin for CodeReviewPlugin {
         for event in events {
             match event {
                 Event::FilesChanged(changed) => {
-                    let Some(root) = changed.project.clone() else { continue };
-                    if let Some(project) = host::project_of(&root) {
+                    // `project` is optional in the API (1.18+): fall back to
+                    // the project of a changed path.
+                    let project = match &changed.project {
+                        Some(root) => host::project_of(root),
+                        None => changed
+                            .created
+                            .iter()
+                            .chain(&changed.modified)
+                            .chain(&changed.removed)
+                            .find_map(|p| host::project_of(p)),
+                    };
+                    if let Some(project) = project
+                        && let Ok(root) = ide::root_of(&project)
+                    {
                         self.reload(&project, &root);
                     }
                 }
