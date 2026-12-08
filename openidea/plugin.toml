@@ -1,0 +1,157 @@
+# OpenIDEA plugin manifest. Reference: plugins/README.md of the OpenIDEA
+# repository, at the tag pinned in Cargo.toml.
+id = "ca.ulaval.glo4002.codereview"
+name = "Code Review Report"
+version = "1.0.5"
+description = "Review code with ease without the need of external tools. Created to let teachers review code from students in a university course. Reports are in French."
+authors = ["Jni"]
+homepage = "https://github.com/jni-/code-review-report"
+license = "Apache-2.0"
+categories = ["tools"]
+icon = "icons/plugin.svg"
+# 1.21: hover-card actions on editor markers; 1.18: dialogs.
+engines.openidea = "^1.21"
+wasm = "dist/plugin.wasm"
+# Started with the IDE so the commented lines of open projects are marked.
+activation = ["on-startup-finished", "on-command:*", "on-view:review"]
+
+[capabilities]
+# project.read/write: .review.json and review-html/index.html.
+# editor.read: the selected lines and their snippet.
+# storage: the dialog being answered. events: .review.json changed on disk.
+required = ["project.read", "project.write", "editor.read", "storage", "events"]
+
+[contributes.settings]
+schema = "settings.schema.json"
+
+[[contributes.commands]]
+id = "add-line-comment"
+title = "Add Line Comment"
+category = "Code Review"
+
+[[contributes.commands]]
+id = "add-repeated-comment"
+title = "Add Example to Repeated Comment"
+category = "Code Review"
+
+[[contributes.commands]]
+id = "add-general-comment"
+title = "Add General Comment"
+category = "Code Review"
+
+[[contributes.commands]]
+id = "generate-report"
+title = "Generate Report"
+category = "Code Review"
+
+[[contributes.commands]]
+id = "show-review"
+title = "Show Review"
+category = "Code Review"
+
+# Run from gutter icons and editor hover cards, with a comment id.
+[[contributes.commands]]
+id = "show-comment"
+title = "Show Comment in Review"
+category = "Code Review"
+
+[[contributes.commands]]
+id = "edit-comment"
+title = "Edit Comment"
+category = "Code Review"
+
+# The IntelliJ plugin's shortcuts. OpenIDEA never lets a plugin take a
+# keystroke already in use: rebind them in Settings › Keymap if needed.
+[[contributes.keymaps]]
+command = "add-line-comment"
+key = "Ctrl+6"
+
+[[contributes.keymaps]]
+command = "add-repeated-comment"
+key = "Ctrl+5"
+
+[[contributes.keymaps]]
+command = "add-general-comment"
+key = "Ctrl+4"
+
+[[contributes.menus]]
+menu = "tools"
+command = "add-line-comment"
+
+[[contributes.menus]]
+menu = "tools"
+command = "add-repeated-comment"
+
+[[contributes.menus]]
+menu = "tools"
+command = "add-general-comment"
+
+[[contributes.menus]]
+menu = "tools"
+command = "generate-report"
+
+[[contributes.menus]]
+menu = "tools"
+command = "show-review"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "add-line-comment"
+submenu = "Code Review"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "add-repeated-comment"
+submenu = "Code Review"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "add-general-comment"
+submenu = "Code Review"
+
+[[contributes.views]]
+id = "review"
+title = "Code Review"
+icon = "icons/tool-window.svg"
+location = "right"
+
+[[contributes.dialogs]]
+id = "line-comment"
+title = "Add Line Comment"
+web = "web/dialog.html"
+width = 800
+height = 640
+
+[[contributes.dialogs]]
+id = "repeated-comment"
+title = "Add Example to Repeated Comment"
+web = "web/dialog.html"
+width = 800
+height = 640
+
+[[contributes.dialogs]]
+id = "general-comment"
+title = "Add General Comment"
+web = "web/dialog.html"
+width = 480
+height = 400
+
+[[contributes.dialogs]]
+id = "edit-comment"
+title = "Edit Comment"
+web = "web/dialog.html"
+width = 480
+height = 400
+
+# Gutter icons of commented lines (clicking one shows it in the review).
+[[contributes.providers]]
+kinds = ["gutter-actions"]
+languages = ["*"]
+
+[[contributes.markerIcons]]
+id = "comment"
+icon = "icons/marker.svg"
+
+[[contributes.markerIcons]]
+id = "example"
+icon = "icons/marker-example.svg"

@@ -35,6 +35,11 @@ Currently, all reports generated are in French.
   Download the [latest release](https://github.com/%REPOSITORY%/releases/latest) and install it manually using
   <kbd>Settings/Preferences</kbd> > <kbd>Plugins</kbd> > <kbd>⚙️</kbd> > <kbd>Install plugin from disk...</kbd>
 
+- OpenIDEA:
+
+  OpenIDEA cannot load IntelliJ plugins; [`openidea/`](openidea/README.md) holds an OpenIDEA version of this
+  plugin that shares its `.review.json` file and HTML report. See its README to build and install it.
+
 
 ---
 Plugin based on the [IntelliJ Platform Plugin Template][template].

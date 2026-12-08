@@ -2,6 +2,7 @@
 # - Run the 'buildPlugin' task and prepare artifact for further tests.
 # - Run 'check' (tests + coverage).
 # - Run Qodana inspections.
+# - Lint, test and package the OpenIDEA plugin (openidea/).
 #
 # Publishing is done locally via sign.sh (see repository root).
 #
@@ -163,3 +164,42 @@ jobs:
               with:
                   cache-default-branch-only: true
 
+
+    # Lint, test and package the OpenIDEA plugin (openidea/, Rust → WebAssembly)
+    openidea:
+        name: OpenIDEA plugin
+        runs-on: ubuntu-latest
+        defaults:
+            run:
+                working-directory: openidea
+        steps:
+
+            # Check out the current repository
+            - name: Fetch Sources
+              uses: actions/checkout@v7
+
+            # Rust with the WASI preview 2 target the plugin is built for
+            - name: Setup Rust
+              uses: dtolnay/rust-toolchain@stable
+              with:
+                  targets: wasm32-wasip2
+                  components: clippy, rustfmt
+
+            - name: Check formatting
+              run: cargo fmt --check
+
+            - name: Lint
+              run: cargo clippy --all-targets -- -D warnings
+
+            # Unit tests, mock-IDE tests and the parity checks with the IntelliJ plugin
+            - name: Run Tests
+              run: cargo test
+
+            - name: Build package
+              run: ./package.sh
+
+            - name: Upload package
+              uses: actions/upload-artifact@v7
+              with:
+                  name: openidea-plugin
+                  path: openidea/build/*.oiplugin
