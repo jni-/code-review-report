@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 - Fixes some more deprecations
+- Adds an OpenIDEA version of the plugin (`openidea/`), sharing the review file and the HTML report
 
 ## [1.0.5] - 2026-08-15
 

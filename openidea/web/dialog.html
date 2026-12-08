@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<!-- The comment dialogs (line, repeated, general, edit): one page, told what
+     to show by the plugin (DialogInit in src/dialogs.rs). -->
+<link rel="stylesheet" href="dialog.css">
+</head>
+<body>
+<form id="form" autocomplete="off">
+  <p id="subtitle"></p>
+  <input id="comment" type="text" autofocus aria-label="Comment">
+  <textarea id="text" rows="10" aria-label="Comment" hidden></textarea>
+  <div id="choices-box" hidden>
+    <div id="choices-title"></div>
+    <div id="choices" role="listbox" tabindex="0"></div>
+  </div>
+  <p id="info"></p>
+  <label id="important-box"><input id="important" type="checkbox"> Mark comment as important <span class="shortcut">(Ctrl+I)</span></label>
+  <div class="buttons">
+    <button type="button" id="cancel">Cancel</button>
+    <button type="submit" id="ok" disabled>OK</button>
+  </div>
+</form>
+<script src="dialog.js"></script>
+</body>
+</html>

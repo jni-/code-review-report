@@ -1,0 +1,6 @@
+# The toolchain the plugin is tested with, here and in CI. rustup installs it,
+# with the WebAssembly target, on the first cargo call in this folder.
+[toolchain]
+channel = "1.98"
+targets = ["wasm32-wasip2"]
+components = ["clippy", "rustfmt"]

@@ -7,3 +7,7 @@ sign.sh
 .intellijPlatform
 .qodana
 build
+
+# OpenIDEA plugin build output (see openidea/package.sh); `build` is above
+openidea/target
+openidea/dist
