@@ -48,6 +48,29 @@ During development, `package.sh` also leaves `dist/plugin.wasm` here, so this
 folder can be installed with _Install Plugin from Disk…_ or linked with
 OpenIDEA's `openidea-plugin link` tool, then reloaded after each build.
 
+### Testing in OpenIDEA's plugin host
+
+`cargo test` runs the plugin against the SDK's mock IDE. `host-tests/`
+installs the packaged plugin in OpenIDEA's real plugin host instead (wasmtime,
+manifest validation, capabilities, events) and runs the whole review flow:
+every command and dialog, the tool window, gutter icons, editor highlights,
+settings, and reloading when `.review.json` changes elsewhere. They are not
+run by CI: they need an OpenIDEA source checkout, and its first build is long.
+
+```sh
+./package.sh
+git clone --depth 1 --branch v0.1.58 https://github.com/l0ng-ai/openidea ../../openidea-src
+cd ../../openidea-src
+# The tests reuse the fixture of the host's own plugin tests; use an absolute path.
+printf '\n#[path = "%s"]\nmod codereview_e2e;\n' "$OLDPWD/host-tests/codereview_e2e.rs" \
+  >> crates/ide-host/tests/plugins.rs
+cargo test -p ide-host --test plugins codereview
+```
+
+Use the tag that `Cargo.toml` pins. Neither these tests nor `cargo test` run
+the dialog page's script (`web/dialog.js`) or show how things look: check those
+in the IDE.
+
 ### Target API
 
 `Cargo.toml` pins the SDK to the OpenIDEA release `v0.1.58`, which implements
@@ -70,11 +93,12 @@ src/
   ide.rs       review file I/O, gutter icons, editor markers, settings
   lib.rs       the plugin's entry points: commands, views, events
 web/           the comment dialogs (one page for the four dialogs)
+host-tests/    end-to-end tests in OpenIDEA's real plugin host (see above)
 ```
 
 Everything except `ide.rs` and `lib.rs` is plain Rust with no IDE calls.
 `tests/plugin.rs` runs the commands, dialogs and tool window against the
-SDK's mock IDE.
+SDK's mock IDE; `host-tests/` runs the package in OpenIDEA's own host.
 
 **How the IntelliJ features map to OpenIDEA**
 
