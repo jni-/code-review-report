@@ -1,8 +1,8 @@
 //! The plugin's commands, dialogs and tool window against the SDK's mock IDE.
 
-use code_review_report::CodeReviewPlugin;
 use code_review_report::ide::{REVIEW_VIEW, command};
 use code_review_report::json;
+use code_review_report::{CodeReviewPlugin, Review};
 use openidea_plugin::Plugin;
 use openidea_plugin::language_features::LanguageFeatures;
 use openidea_plugin::mock::MockHost;
@@ -20,6 +20,11 @@ fn setup() -> (MockHost, CodeReviewPlugin) {
 
 fn review_file(host: &MockHost) -> String {
     host.invocation().project().unwrap().read_file(json::REVIEW_FILE).unwrap()
+}
+
+/// The review as saved in the project.
+fn saved(host: &MockHost) -> Review {
+    json::parse(&review_file(host)).unwrap()
 }
 
 /// The page of `dialog` loads, then submits `submit`.
@@ -48,7 +53,7 @@ fn adding_a_line_comment_through_its_dialog() {
     assert_eq!(init["mode"], "line");
     assert_eq!(init["subtitle"], "Adding line comment for A.java:4");
     assert_eq!(init["choices"].as_array().unwrap().len(), 72);
-    let saved = json::parse(&review_file(&host), || unreachable!()).unwrap();
+    let saved = saved(&host);
     let comment = &saved.line_comments[0];
     assert_eq!(comment.comment, "Magic number / magic string [G25]");
     assert!(comment.is_important);
@@ -77,12 +82,12 @@ fn repeating_a_comment_and_adding_an_example() {
     let (host, mut plugin) = setup();
     plugin.run_command(command::ADD_LINE_COMMENT, &host.invocation(), None).unwrap();
     answer_dialog(&host, &mut plugin, "line-comment", r#"{"type":"submit","text":"Duplication [G5]"}"#);
-    let id = json::parse(&review_file(&host), || unreachable!()).unwrap().line_comments[0].id.clone();
+    let id = saved(&host).line_comments[0].id.clone();
 
     // "Repeated" link of the tool window.
     let repeated = format!(r#"{{"action":"repeated","id":"{id}"}}"#);
     plugin.handle(REVIEW_VIEW, ViewEvent::Message(repeated), &host.invocation()).unwrap();
-    let review = json::parse(&review_file(&host), || unreachable!()).unwrap();
+    let review = saved(&host);
     assert!(review.line_comments.is_empty());
     let repeated_id = review.repeated_comments[0].id.clone();
 
@@ -93,7 +98,7 @@ fn repeating_a_comment_and_adding_an_example() {
 
     assert_eq!(init["mode"], "choose");
     assert_eq!(init["choices"][0]["label"], "Duplication [G5]");
-    let review = json::parse(&review_file(&host), || unreachable!()).unwrap();
+    let review = saved(&host);
     assert_eq!(review.repeated_comments[0].examples.len(), 2);
     assert_eq!(review.repeated_comments[0].examples[1].line_start, 1);
 }
@@ -113,7 +118,7 @@ fn general_comments_and_editing() {
     let (host, mut plugin) = setup();
     plugin.run_command(command::ADD_GENERAL_COMMENT, &host.invocation(), None).unwrap();
     answer_dialog(&host, &mut plugin, "general-comment", r#"{"type":"submit","text":"Bon travail\nmerci"}"#);
-    let id = json::parse(&review_file(&host), || unreachable!()).unwrap().general_comments[0].id.clone();
+    let id = saved(&host).general_comments[0].id.clone();
 
     plugin.run_command(command::EDIT_COMMENT, &host.invocation(), Some(&id)).unwrap();
     let init = answer_dialog(
@@ -124,7 +129,7 @@ fn general_comments_and_editing() {
     );
 
     assert_eq!(init["text"], "Bon travail\nmerci");
-    let review = json::parse(&review_file(&host), || unreachable!()).unwrap();
+    let review = saved(&host);
     assert_eq!(review.general_comments[0].comment, "Très bon travail");
     assert!(review.general_comments[0].is_important);
 }

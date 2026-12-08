@@ -4,7 +4,7 @@
 //! When one of these fails, update the copy (see `openidea/README.md`,
 //! "Shared with the IntelliJ plugin").
 
-use code_review_report::text::trim_indent;
+use crate::text::trim_indent;
 
 const KOTLIN_REPORT: &str =
     include_str!("../../src/main/kotlin/ca/ulaval/glo4002/codereview/app/infra/html/HtmlReviewBuilderV2.kt");
@@ -21,12 +21,12 @@ fn kotlin_raw_string(name: &str) -> String {
 
 #[test]
 fn report_css_is_the_intellij_one() {
-    assert_eq!(include_str!("../src/report/report.css"), kotlin_raw_string("css"));
+    assert_eq!(include_str!("report/report.css"), kotlin_raw_string("css"));
 }
 
 #[test]
 fn report_js_is_the_intellij_one() {
-    assert_eq!(include_str!("../src/report/report.js"), kotlin_raw_string("js"));
+    assert_eq!(include_str!("report/report.js"), kotlin_raw_string("js"));
 }
 
 #[test]

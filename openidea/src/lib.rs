@@ -1,31 +1,42 @@
 //! Code Review Report for OpenIDEA.
 //!
 //! A port of the IntelliJ plugin of this repository (`../src`), sharing its
-//! `.review.json` format and its HTML report. The crate is split in two:
+//! `.review.json` format and its HTML report. See `openidea/README.md` for
+//! building, installing and the design notes.
 //!
-//! - plain Rust, tested with `cargo test`: the review ([`model`]), its file
-//!   ([`json`]), comment contexts ([`context`]), the report ([`report`]), the
-//!   tool window preview ([`preview`]) and the dialog protocol ([`dialogs`]);
-//! - the OpenIDEA side: [`ide`] (review file, markers, settings) and the
-//!   plugin entry points below (commands, views, events, gutter actions).
+//! Plain Rust, tested without an IDE:
+//! - `model`: the review and its operations (port of `app/model/*.kt`);
+//! - `json`: `.review.json`, in the IntelliJ plugin's exact format;
+//! - `context`: the selected lines and their snippet (`LineContextExtractor.kt`);
+//! - `report`: the HTML report (`HtmlReviewBuilderV2.kt`), CSS/JS in `report/`;
+//! - `preview`: the tool window's HTML (tool mode of `HtmlReviewBuilder.kt`);
+//! - `dialogs`: what each dialog is for and shows, and its messages;
+//! - `text`: Kotlin's `trimMargin`/`trimIndent`, reproduced exactly.
 //!
-//! See `openidea/README.md` for building, installing and the design notes.
+//! The OpenIDEA side: `ide` (review file I/O, gutter icons, editor markers,
+//! settings) and the plugin entry points below (commands, views, events,
+//! gutter actions).
 
-pub mod context;
-pub mod dialogs;
+mod context;
+mod dialogs;
 pub mod ide;
 pub mod json;
-pub mod model;
-pub mod preview;
-pub mod report;
-pub mod text;
+mod model;
+mod preview;
+mod report;
+mod text;
 
-use dialogs::{Choice, DialogId, DialogInit, Mode, PageMessage, Pending, Purpose};
-use ide::{REVIEW_VIEW, command};
-use model::{IdGenerator, LineComment, LineContext, Review, UuidGenerator};
+#[cfg(test)]
+mod intellij_parity;
+
+pub use model::Review;
+
+use dialogs::{Answer, DialogId, DialogInit, PageMessage, Pending, Purpose};
+use ide::{REVIEW_VIEW, command, warn};
+use model::LineContext;
 use openidea_plugin::language_features::{Document, GutterAction, LanguageFeatures};
 use openidea_plugin::views::{Body, View, ViewEvent, Viewport, Views};
-use openidea_plugin::{Context, Error, Event, EventKind, Invocation, LogLevel, Plugin, Project, host, register_plugin};
+use openidea_plugin::{Context, Error, Event, EventKind, Invocation, Plugin, Project, host, register_plugin};
 use preview::PreviewAction;
 use std::collections::HashMap;
 
@@ -38,56 +49,60 @@ pub struct CodeReviewPlugin {
     selected: Option<String>,
 }
 
-fn no_project() -> Error {
-    Error::Invalid("Open a project to review it.".into())
+/// A project with its root.
+fn with_root(project: Project) -> Option<(Project, String)> {
+    let root = project.root().ok()?;
+    Some((project, root))
 }
 
+/// The open project containing `path` (absolute), with its root.
+fn project_at(path: &str) -> Option<(Project, String)> {
+    host::project_of(path).and_then(with_root)
+}
+
+/// The project of an invocation, with its root.
 fn project_of(ctx: &Invocation) -> Result<(Project, String), Error> {
-    let project = ctx.project().ok_or_else(no_project)?;
-    let root = ide::root_of(&project)?;
+    let project = ctx.project().ok_or_else(|| Error::Invalid("Open a project to review it.".into()))?;
+    let root = project.root()?;
     Ok((project, root))
 }
 
 impl CodeReviewPlugin {
-    /// The review of a project, read once and then kept up to date.
+    /// The review of a project: the cached one, else read from disk.
     fn review(&mut self, project: &Project, root: &str) -> Result<&Review, Error> {
         if !self.reviews.contains_key(root) {
-            let review = ide::load_review(project)?;
-            self.store(project, root, review);
+            self.reviews.insert(root.to_string(), ide::load_review(project)?);
         }
         Ok(&self.reviews[root])
     }
 
-    /// Changes the review on disk: re-read first, so changes made elsewhere
-    /// (another window, the IntelliJ plugin, git) are not overwritten.
-    fn change(
-        &mut self,
-        project: &Project,
-        root: &str,
-        change: impl FnOnce(&mut Review, &mut dyn IdGenerator),
-    ) -> Result<(), Error> {
-        let mut review = ide::load_review(project)?;
-        change(&mut review, &mut UuidGenerator);
-        ide::save_review(project, &review)?;
-        self.store(project, root, review);
-        Ok(())
-    }
-
-    /// Reloads a review changed on disk.
-    fn reload(&mut self, project: &Project, root: &str) {
-        match ide::load_review(project) {
-            Ok(review) => self.store(project, root, review),
-            Err(e) => host::log(LogLevel::Warn, &format!("cannot reload the review of {root}: {e}")),
-        }
-    }
-
-    /// Keeps `review` as the project's current review and updates what shows
-    /// it: editor markers (cleared on the files the previous one marked) and
+    /// Keeps `review` as the project's review and updates what shows it:
+    /// editor markers (cleared on the files only the previous one marked) and
     /// the tool window.
     fn store(&mut self, project: &Project, root: &str, review: Review) {
         let previous = self.reviews.insert(root.to_string(), review).map(|r| r.commented_files()).unwrap_or_default();
         ide::decorate(project, root, &self.reviews[root], &previous);
         host::refresh_view(REVIEW_VIEW);
+    }
+
+    /// Reads the review from disk and shows it, unless it is what is shown
+    /// (our own writes come back as file changes).
+    fn reload(&mut self, project: &Project, root: &str) {
+        match ide::load_review(project) {
+            Ok(review) if self.reviews.get(root) != Some(&review) => self.store(project, root, review),
+            Ok(_) => {}
+            Err(e) => warn(&format!("cannot read the review of {root}"), e),
+        }
+    }
+
+    /// Changes the review on disk: re-read first, so changes made elsewhere
+    /// (another window, the IntelliJ plugin, git) are not overwritten.
+    fn change(&mut self, project: &Project, root: &str, change: impl FnOnce(&mut Review)) -> Result<(), Error> {
+        let mut review = ide::load_review(project)?;
+        change(&mut review);
+        ide::save_review(project, &review)?;
+        self.store(project, root, review);
+        Ok(())
     }
 
     /// The commented lines of the focused editor.
@@ -101,9 +116,17 @@ impl CodeReviewPlugin {
         Ok(context::extract(&relative, &document.text, selection.start.line, selection.end.line))
     }
 
-    fn open_dialog(&mut self, dialog: DialogId, pending: Pending) -> Result<(), Error> {
+    /// What the dialog for `pending` shows.
+    fn dialog_init(&mut self, project: &Project, pending: &Pending) -> Result<DialogInit, Error> {
+        let review = self.review(project, &pending.project_root)?;
+        DialogInit::for_purpose(&pending.purpose, review, ide::predefined_comments).map_err(Error::NotFound)
+    }
+
+    fn open_dialog(&mut self, project: &Project, root: String, purpose: Purpose) -> Result<(), Error> {
+        let pending = Pending { project_root: root, purpose };
+        let dialog = pending.purpose.dialog();
         // Checked first: a dialog that can't show its content does not open.
-        let init = self.dialog_init(&pending)?;
+        let init = self.dialog_init(project, &pending)?;
         let state = serde_json::to_string(&pending).expect("pending dialogs serialise");
         host::storage::set(&dialog.storage_key(), &state)?;
         host::reveal_view(dialog.as_str())?;
@@ -122,55 +145,9 @@ impl CodeReviewPlugin {
     /// The project a dialog was opened for.
     fn dialog_project(ctx: &Invocation, pending: &Pending) -> Result<Project, Error> {
         ctx.project()
-            .filter(|p| ide::root_of(p).is_ok_and(|root| root == pending.project_root))
+            .filter(|p| p.root().is_ok_and(|root| root == pending.project_root))
             .or_else(|| host::project_of(&pending.project_root))
             .ok_or_else(|| Error::NotFound(format!("project {} is closed", pending.project_root)))
-    }
-
-    fn dialog_init(&self, pending: &Pending) -> Result<DialogInit, Error> {
-        Ok(match &pending.purpose {
-            Purpose::LineComment { context } => {
-                let context = LineContext::from(context.clone());
-                let mut init = DialogInit::new(
-                    Mode::Line,
-                    format!("Adding line comment for {}:{}", context.file_name(), context.line_range()),
-                );
-                init.choices_title = "Predefined comments".into();
-                init.choices = ide::predefined_comments()
-                    .into_iter()
-                    .map(|comment| Choice { key: comment.clone(), label: comment })
-                    .collect();
-                init
-            }
-            Purpose::RepeatedComment { context } => {
-                let context = LineContext::from(context.clone());
-                let mut init = DialogInit::new(
-                    Mode::Choose,
-                    format!("Add {}:{} to one of these repeated comments", context.file_name(), context.line_range()),
-                );
-                init.choices_title = "Repeated comments".into();
-                if let Some(review) = self.reviews.get(&pending.project_root) {
-                    init.choices = review
-                        .repeated_comments
-                        .iter()
-                        .map(|r| Choice { key: r.id.clone(), label: r.comment.clone() })
-                        .collect();
-                }
-                init
-            }
-            Purpose::GeneralComment => DialogInit::new(Mode::Text, "Add a general comment".into()),
-            Purpose::EditComment { id } => {
-                let comment = self
-                    .reviews
-                    .get(&pending.project_root)
-                    .and_then(|r| r.comment(id))
-                    .ok_or_else(|| Error::NotFound("the comment was deleted".into()))?;
-                let mut init = DialogInit::new(Mode::Text, "Edit the comment below".into());
-                init.text = comment.text;
-                init.important = comment.is_important;
-                init
-            }
-        })
     }
 
     fn handle_dialog(&mut self, dialog: DialogId, event: ViewEvent, ctx: &Invocation) -> Result<(), Error> {
@@ -180,54 +157,39 @@ impl CodeReviewPlugin {
         let ViewEvent::Message(message) = event else { return Ok(()) };
         let message: PageMessage =
             serde_json::from_str(&message).map_err(|e| Error::Invalid(format!("dialog message: {e}")))?;
-        let pending = match (Self::pending(dialog)?, &message) {
-            (Some(pending), _) => pending,
-            (None, PageMessage::Submit { text, .. }) if !text.trim().is_empty() => {
-                return Err(Error::NotFound(format!("This dialog expired; your comment was not saved: {text}")));
-            }
-            (None, _) => return Ok(()),
+        let Some(pending) = Self::pending(dialog)? else {
+            return match message {
+                PageMessage::Submit(answer) if !answer.text.trim().is_empty() => {
+                    Err(Error::NotFound(format!("This dialog expired; your comment was not saved: {}", answer.text)))
+                }
+                _ => Ok(()),
+            };
         };
         let project = Self::dialog_project(ctx, &pending)?;
-        let root = pending.project_root.clone();
-        self.review(&project, &root)?;
         match message {
-            PageMessage::Ready => host::post_view_message(dialog.as_str(), &self.dialog_init(&pending)?.to_json()),
-            PageMessage::Submit { text, important, choice } => {
+            PageMessage::Ready => {
+                host::post_view_message(dialog.as_str(), &self.dialog_init(&project, &pending)?.to_json())
+            }
+            PageMessage::Submit(answer) => {
                 host::storage::delete(&dialog.storage_key())?;
-                self.submit(&project, &root, pending.purpose, text, important, choice)
+                self.submit(&project, &pending.project_root, pending.purpose, answer)
             }
         }
     }
 
-    fn submit(
-        &mut self,
-        project: &Project,
-        root: &str,
-        purpose: Purpose,
-        text: String,
-        important: bool,
-        choice: Option<String>,
-    ) -> Result<(), Error> {
+    fn submit(&mut self, project: &Project, root: &str, purpose: Purpose, answer: Answer) -> Result<(), Error> {
+        let Answer { text, important, choice } = answer;
         let blank = text.trim().is_empty();
         match purpose {
-            Purpose::LineComment { context } if !blank => self.change(project, root, |review, ids| {
-                review.add_line_comment(LineComment {
-                    id: ids.next_id(),
-                    comment: text,
-                    is_important: important,
-                    context: context.into(),
-                })
-            }),
-            Purpose::RepeatedComment { context } => match choice {
-                Some(id) => self.change(project, root, |review, _| review.add_example(&id, context.into())),
+            Purpose::Line { context } if !blank => {
+                self.change(project, root, |r| r.add_line_comment(&text, important, context))
+            }
+            Purpose::Repeated { context } => match choice {
+                Some(id) => self.change(project, root, |r| r.add_example(&id, context)),
                 None => Ok(()),
             },
-            Purpose::GeneralComment if !blank => {
-                self.change(project, root, |review, ids| review.add_general_comment(ids, &text, important))
-            }
-            Purpose::EditComment { id } if !blank => {
-                self.change(project, root, |review, _| review.edit_comment(&id, &text, important))
-            }
+            Purpose::General if !blank => self.change(project, root, |r| r.add_general_comment(&text, important)),
+            Purpose::Edit { id } if !blank => self.change(project, root, |r| r.edit_comment(&id, &text, important)),
             _ => Ok(()),
         }
     }
@@ -235,33 +197,27 @@ impl CodeReviewPlugin {
     fn handle_preview(&mut self, action: PreviewAction, ctx: &Invocation) -> Result<(), Error> {
         let (project, root) = project_of(ctx)?;
         match action {
-            PreviewAction::Repeated { id } => self.change(&project, &root, |r, ids| r.make_comment_repeated(ids, &id)),
-            PreviewAction::Unrepeated { id } => {
-                self.change(&project, &root, |r, ids| r.make_comment_unrepeated(ids, &id))
-            }
+            PreviewAction::Repeated { id } => self.change(&project, &root, |r| r.make_comment_repeated(&id)),
+            PreviewAction::Unrepeated { id } => self.change(&project, &root, |r| r.make_comment_unrepeated(&id)),
             PreviewAction::UnrepeatedOnce { id, example } => {
-                self.change(&project, &root, |r, ids| r.make_example_unrepeated(ids, &id, &example))
+                self.change(&project, &root, |r| r.make_example_unrepeated(&id, &example))
             }
-            PreviewAction::Remove { id } => self.change(&project, &root, |r, _| r.remove_by_id(&id)),
+            PreviewAction::Remove { id } => self.change(&project, &root, |r| r.remove_by_id(&id)),
             PreviewAction::RemoveExample { id, example } => {
-                self.change(&project, &root, |r, _| r.remove_example(&id, &example))
+                self.change(&project, &root, |r| r.remove_example(&id, &example))
             }
-            PreviewAction::Edit { id } => self.edit(root, id),
+            PreviewAction::Edit { id } => self.open_dialog(&project, root, Purpose::Edit { id }),
             PreviewAction::Goto { file, line } => {
                 host::open_location(&context::absolute_path(&root, &file), line.saturating_sub(1), 0)
             }
         }
     }
 
-    fn edit(&mut self, root: String, id: String) -> Result<(), Error> {
-        self.open_dialog(DialogId::EditComment, Pending { project_root: root, purpose: Purpose::EditComment { id } })
-    }
-
     fn generate_report(&mut self, project: &Project, root: &str) -> Result<Option<String>, Error> {
         let review = ide::load_review(project)?;
         let now =
             std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or_default();
-        let html = report::build(&ide::project_name(root), &review, &report::format_utc(now));
+        let html = report::build(context::project_name(root), &review, &report::format_utc(now));
         project.write_file(report::REPORT_PATH, &html)?;
         Ok(Some(format!("Report written to {}", report::REPORT_PATH)))
     }
@@ -275,41 +231,33 @@ impl Plugin for CodeReviewPlugin {
         host::subscribe(EventKind::FileOpened)?;
         host::subscribe(EventKind::ProjectClosed)?;
         // Mark the commented lines of the projects already open.
-        for project in host::projects().unwrap_or_default() {
-            if let Ok(root) = ide::root_of(&project) {
-                let _ = self.review(&project, &root);
-            }
+        for (project, root) in host::projects().unwrap_or_default().into_iter().filter_map(with_root) {
+            self.reload(&project, &root);
         }
         Ok(())
     }
 
     fn run_command(&mut self, id: &str, ctx: &Invocation, arg: Option<&str>) -> Result<Option<String>, Error> {
         let (project, root) = project_of(ctx)?;
-        self.review(&project, &root)?;
         match id {
             command::ADD_LINE_COMMENT => {
                 let context = Self::selected_context(ctx, &root)?;
-                let purpose = Purpose::LineComment { context: (&context).into() };
-                self.open_dialog(DialogId::LineComment, Pending { project_root: root, purpose })?;
+                self.open_dialog(&project, root, Purpose::Line { context })?;
             }
             command::ADD_REPEATED_COMMENT => {
-                if self.reviews[&root].repeated_comments.is_empty() {
+                if self.review(&project, &root)?.repeated_comments.is_empty() {
                     return Ok(Some(
                         "There is no repeated comment yet: mark a comment as repeated in the review tool window first."
                             .into(),
                     ));
                 }
                 let context = Self::selected_context(ctx, &root)?;
-                let purpose = Purpose::RepeatedComment { context: (&context).into() };
-                self.open_dialog(DialogId::RepeatedComment, Pending { project_root: root, purpose })?;
+                self.open_dialog(&project, root, Purpose::Repeated { context })?;
             }
-            command::ADD_GENERAL_COMMENT => {
-                let pending = Pending { project_root: root, purpose: Purpose::GeneralComment };
-                self.open_dialog(DialogId::GeneralComment, pending)?;
-            }
+            command::ADD_GENERAL_COMMENT => self.open_dialog(&project, root, Purpose::General)?,
             command::EDIT_COMMENT => {
-                let id = arg.ok_or_else(|| Error::Invalid("which comment?".into()))?;
-                self.edit(root, id.to_string())?;
+                let id = arg.ok_or_else(|| Error::Invalid("which comment?".into()))?.to_string();
+                self.open_dialog(&project, root, Purpose::Edit { id })?;
             }
             command::GENERATE_REPORT => return self.generate_report(&project, &root),
             command::SHOW_REVIEW => host::reveal_view(REVIEW_VIEW)?,
@@ -329,26 +277,24 @@ impl Plugin for CodeReviewPlugin {
                 Event::FilesChanged(changed) => {
                     // `project` is optional in the API (1.18+): fall back to
                     // the project of a changed path.
-                    let project = match &changed.project {
-                        Some(root) => host::project_of(root),
-                        None => changed
-                            .created
-                            .iter()
-                            .chain(&changed.modified)
-                            .chain(&changed.removed)
-                            .find_map(|p| host::project_of(p)),
+                    let found = match &changed.project {
+                        Some(root) => project_at(root),
+                        None => {
+                            let mut paths = changed.created.iter().chain(&changed.modified).chain(&changed.removed);
+                            paths.find_map(|p| project_at(p))
+                        }
                     };
-                    if let Some(project) = project
-                        && let Ok(root) = ide::root_of(&project)
-                    {
+                    if let Some((project, root)) = found {
                         self.reload(&project, &root);
                     }
                 }
+                // Mark the project's commented files, the opened one included.
                 Event::FileOpened(path) => {
-                    if let Some(project) = host::project_of(path)
-                        && let Ok(root) = ide::root_of(&project)
-                    {
-                        let _ = self.review(&project, &root);
+                    if let Some((project, root)) = project_at(path) {
+                        match self.review(&project, &root) {
+                            Ok(review) => ide::decorate(&project, &root, review, &[]),
+                            Err(e) => warn(&format!("cannot read the review of {root}"), e),
+                        }
                     }
                 }
                 Event::ProjectClosed(root) => {
@@ -370,7 +316,7 @@ impl Views for CodeReviewPlugin {
         };
         let selected = self.selected.clone();
         let review = self.review(&project, &root)?;
-        Ok(View::new(Body::Html(preview::build(&ide::project_name(&root), review, selected.as_deref()))))
+        Ok(View::new(Body::Html(preview::build(context::project_name(&root), review, selected.as_deref()))))
     }
 
     fn handle(&mut self, view: &str, event: ViewEvent, ctx: &Invocation) -> Result<(), Error> {
@@ -389,14 +335,15 @@ impl Views for CodeReviewPlugin {
 
 impl LanguageFeatures for CodeReviewPlugin {
     fn gutter_actions(&mut self, doc: &Document) -> Vec<GutterAction> {
-        let Some(project) = host::invoking_project().or_else(|| host::project_of(&doc.path)) else {
-            return Vec::new();
-        };
-        let Ok(root) = ide::root_of(&project) else { return Vec::new() };
+        let project = host::invoking_project().or_else(|| host::project_of(&doc.path));
+        let Some((project, root)) = project.and_then(with_root) else { return Vec::new() };
         let Some(relative) = context::relative_path(&root, &doc.path) else { return Vec::new() };
         match self.review(&project, &root) {
             Ok(review) => ide::gutter_actions(review, &relative, &doc.text),
-            Err(_) => Vec::new(),
+            Err(e) => {
+                warn(&format!("cannot read the review of {root}"), e);
+                Vec::new()
+            }
         }
     }
 }

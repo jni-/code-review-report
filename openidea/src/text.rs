@@ -7,30 +7,8 @@
 //! blank first or last line is dropped.
 
 /// Kotlin's `String.lines()`: splits on `\r\n`, `\n` and `\r`.
-pub fn kotlin_lines(s: &str) -> Vec<&str> {
-    let mut lines = Vec::new();
-    let bytes = s.as_bytes();
-    let mut start = 0;
-    let mut i = 0;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'\n' => {
-                lines.push(&s[start..i]);
-                start = i + 1;
-            }
-            b'\r' => {
-                lines.push(&s[start..i]);
-                if bytes.get(i + 1) == Some(&b'\n') {
-                    i += 1;
-                }
-                start = i + 1;
-            }
-            _ => {}
-        }
-        i += 1;
-    }
-    lines.push(&s[start..]);
-    lines
+fn kotlin_lines(s: &str) -> Vec<&str> {
+    s.split("\r\n").flat_map(|part| part.split(['\r', '\n'])).collect()
 }
 
 /// Kotlin's `Char.isWhitespace()` on the JVM (`Character.isWhitespace ||
@@ -89,6 +67,7 @@ mod tests {
     #[test]
     fn lines_split_on_every_separator() {
         assert_eq!(kotlin_lines("a\r\nb\nc\rd"), vec!["a", "b", "c", "d"]);
+        assert_eq!(kotlin_lines("\r\r\n"), vec!["", "", ""]);
         assert_eq!(kotlin_lines("a\n"), vec!["a", ""]);
         assert_eq!(kotlin_lines(""), vec![""]);
     }

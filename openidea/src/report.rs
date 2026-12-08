@@ -310,26 +310,22 @@ pub fn format_utc(unix_seconds: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::tests::{SequentialIds, context};
+    use crate::model::tests::{context, repeated};
 
     fn sample_review() -> Review {
-        let mut ids = SequentialIds::default();
-        let mut review = Review::new("r".into());
-        review.add_general_comment(&mut ids, "Bon travail <global>", true);
-        review.add_repeated_example(&mut ids, "Duplication [G5]", false, context("/src/B.java", 8, 8));
-        review.add_repeated_example(&mut ids, "Duplication [G5]", false, context("/src/A.java", 3, 4));
-        review.add_line_comment(LineComment {
-            id: "l1".into(),
-            comment: "Nom ambigü [N4]".into(),
-            is_important: false,
-            context: context("/src/b/Zed.kt", 30, 30),
-        });
-        review.add_line_comment(LineComment {
-            id: "l2".into(),
-            comment: "Magic number".into(),
-            is_important: true,
-            context: LineContext { snippet: "   ".into(), ..context("/pom.xml", 2, 2) },
-        });
+        let mut review = Review::new();
+        review.add_general_comment("Bon travail <global>", true);
+        review.repeated_comments.push(repeated(
+            "Duplication [G5]",
+            false,
+            vec![context("/src/B.java", 8, 8), context("/src/A.java", 3, 4)],
+        ));
+        review.add_line_comment("Nom ambigü [N4]", false, context("/src/b/Zed.kt", 30, 30));
+        review.add_line_comment(
+            "Magic number",
+            true,
+            LineContext { snippet: "   ".into(), ..context("/pom.xml", 2, 2) },
+        );
         review
     }
 
@@ -389,7 +385,7 @@ mod tests {
 
     #[test]
     fn empty_sections_are_left_out() {
-        let html = build("tp1", &Review::new("r".into()), "now");
+        let html = build("tp1", &Review::new(), "now");
         assert!(html.contains("<span class='stats'>0 commentaire &middot; 0 fichier</span>"));
         assert!(!html.contains("general-comments'") && !html.contains("id='file-reviews'"));
         assert!(html.contains("</header>\n<main class='layout'>\n<div class='content'>\n<footer id='footer'>"));

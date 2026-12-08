@@ -43,16 +43,21 @@ pub enum PreviewAction {
     },
 }
 
-fn link(label: &str, action: &PreviewAction) -> String {
-    let message = serde_json::to_string(action).expect("actions serialise");
-    format!("[<a href='#' data-msg='{}'>{label}</a>]", esc(&message).replace('\'', "&#39;"))
+/// `action` as the value of a link's `data-msg` attribute, which the page's
+/// script posts to the plugin.
+fn data_msg(action: &PreviewAction) -> String {
+    esc(&serde_json::to_string(action).expect("actions serialise")).replace('\'', "&#39;")
 }
 
-fn goto(text: &str, context: &LineContext, selected: bool) -> String {
-    let message = PreviewAction::Goto { file: context.file_path.clone(), line: context.line_start };
-    let message = esc(&serde_json::to_string(&message).expect("actions serialise")).replace('\'', "&#39;");
+fn link(label: &str, action: &PreviewAction) -> String {
+    format!("[<a href='#' data-msg='{}'>{label}</a>]", data_msg(action))
+}
+
+/// A link to the code of `context`; `html` is its (escaped) content.
+fn goto(html: &str, context: &LineContext, selected: bool) -> String {
+    let message = data_msg(&PreviewAction::Goto { file: context.file_path.clone(), line: context.line_start });
     let class = if selected { " class='selected'" } else { "" };
-    format!("<a href='#' data-msg='{message}'{class}>{text}</a>")
+    format!("<a href='#' data-msg='{message}'{class}>{html}</a>")
 }
 
 fn important(is_important: bool) -> &'static str {
@@ -174,7 +179,7 @@ if (selected) { selected.scrollIntoView({ block: 'center' }); }
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::tests::{SequentialIds, context};
+    use crate::model::tests::{context, repeated};
 
     fn message_of(html: &str, label: &str) -> PreviewAction {
         let at = html.find(&format!(">{label}</a>")).unwrap();
@@ -186,36 +191,32 @@ mod tests {
 
     #[test]
     fn links_post_actions_the_plugin_understands() {
-        let mut ids = SequentialIds::default();
-        let mut review = Review::new("r".into());
-        review.add_repeated_example(&mut ids, "it's <dup>", true, context("/src/it's.java", 3, 4));
+        let mut review = Review::new();
+        review.repeated_comments.push(repeated("it's <dup>", true, vec![context("/src/it's.java", 3, 4)]));
+        let id = review.repeated_comments[0].id.clone();
 
-        let html = build("p", &review, Some("id-1"));
+        let html = build("p", &review, Some(&id));
 
         assert_eq!(message_of(&html, "it's.java:3-4"), PreviewAction::Goto { file: "/src/it's.java".into(), line: 3 });
-        assert_eq!(message_of(&html, "Unrepeated"), PreviewAction::Unrepeated { id: "id-1".into() });
+        assert_eq!(message_of(&html, "Unrepeated"), PreviewAction::Unrepeated { id });
         assert!(html.contains("<span class='selected'>it's &lt;dup&gt;</span>"));
         assert!(html.contains("&nbsp;(!!)"));
     }
 
     #[test]
     fn line_comments_link_to_their_line() {
-        let mut review = Review::new("r".into());
-        review.add_line_comment(LineComment {
-            id: "c".into(),
-            comment: "Nom".into(),
-            is_important: false,
-            context: context("/src/A.java", 7, 7),
-        });
+        let mut review = Review::new();
+        review.add_line_comment("Nom", false, context("/src/A.java", 7, 7));
+        let id = review.line_comments[0].id.clone();
 
         let html = build("p", &review, None);
 
         assert_eq!(message_of(&html, "Nom"), PreviewAction::Goto { file: "/src/A.java".into(), line: 7 });
-        assert_eq!(message_of(&html, "Repeated"), PreviewAction::Repeated { id: "c".into() });
+        assert_eq!(message_of(&html, "Repeated"), PreviewAction::Repeated { id });
     }
 
     #[test]
     fn empty_review_shows_a_hint() {
-        assert!(build("p", &Review::new("r".into()), None).contains("No comments yet"));
+        assert!(build("p", &Review::new(), None).contains("No comments yet"));
     }
 }

@@ -14,6 +14,12 @@ pub fn relative_path(root: &str, absolute: &str) -> Option<String> {
     Some(rest.replace('\\', "/"))
 }
 
+/// The project's name, as the report shows it: its folder's name.
+pub fn project_name(root: &str) -> &str {
+    let root = root.trim_end_matches(['/', '\\']);
+    root.rsplit_once(['/', '\\']).map_or(root, |(_, name)| name)
+}
+
 /// The absolute path of a project-relative path from `.review.json`.
 pub fn absolute_path(root: &str, relative: &str) -> String {
     format!("{}/{}", root.trim_end_matches(['/', '\\']), relative.trim_start_matches('/'))
@@ -51,6 +57,12 @@ mod tests {
         assert_eq!(relative_path("C:\\work\\p", "C:\\work\\p\\src\\A.java").as_deref(), Some("/src/A.java"));
         assert_eq!(relative_path("/home/me/project", "/home/me/project2/A.java"), None);
         assert_eq!(absolute_path("/home/me/project", "/src/A.java"), "/home/me/project/src/A.java");
+    }
+
+    #[test]
+    fn project_names_are_folder_names() {
+        assert_eq!(project_name("/home/me/tp1/"), "tp1");
+        assert_eq!(project_name("C:\\cours\\tp2"), "tp2");
     }
 
     #[test]

@@ -82,11 +82,11 @@ impl From<&LineContext> for ExampleDto {
 
 /// Reads a review file's text. Empty text is a new review with `new_id`,
 /// as in the IntelliJ plugin.
-pub fn parse(text: &str, new_id: impl FnOnce() -> String) -> Result<Review, String> {
+pub fn parse(text: &str) -> Result<Review, String> {
     // Editors may save the file with a byte order mark.
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     if text.trim().is_empty() {
-        return Ok(Review::new(new_id()));
+        return Ok(Review::new());
     }
     let dto: ReviewDto = serde_json::from_str(text).map_err(|e| format!("{REVIEW_FILE} is not a valid review: {e}"))?;
     Ok(Review {
@@ -169,7 +169,7 @@ mod tests {
 
     #[test]
     fn reads_and_rewrites_an_intellij_review_unchanged() {
-        let review = parse(INTELLIJ_REVIEW, || unreachable!()).unwrap();
+        let review = parse(INTELLIJ_REVIEW).unwrap();
 
         assert_eq!(review.id, "5ff6777c-0ea5-494e-ad3d-7c075ea88807");
         assert_eq!(review.line_comments.len(), 1);
@@ -183,19 +183,19 @@ mod tests {
 
     #[test]
     fn empty_text_is_a_new_review() {
-        let review = parse("  \n", || "new".into()).unwrap();
-        assert_eq!(review.id, "new");
+        let review = parse("  \n").unwrap();
         assert!(review.is_empty());
+        assert_eq!(review.id.len(), 36, "a new UUID");
     }
 
     #[test]
     fn a_byte_order_mark_is_ignored() {
-        let review = parse(&format!("\u{feff}{INTELLIJ_REVIEW}"), || unreachable!()).unwrap();
+        let review = parse(&format!("\u{feff}{INTELLIJ_REVIEW}")).unwrap();
         assert_eq!(serialize(&review), INTELLIJ_REVIEW.trim_end());
     }
 
     #[test]
     fn invalid_text_is_an_error() {
-        assert!(parse("{", || "new".into()).unwrap_err().contains(REVIEW_FILE));
+        assert!(parse("{").unwrap_err().contains(REVIEW_FILE));
     }
 }
