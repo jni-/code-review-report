@@ -34,8 +34,6 @@ pub struct CodeReviewPlugin {
     /// The last review read or written, by project root: what the gutter,
     /// the editor markers and the tool window show.
     reviews: HashMap<String, Review>,
-    /// Files with editor markers, by project root.
-    decorated: HashMap<String, Vec<String>>,
     /// The comment the tool window highlights.
     selected: Option<String>,
 }
@@ -55,8 +53,7 @@ impl CodeReviewPlugin {
     fn review(&mut self, project: &Project, root: &str) -> Result<&Review, Error> {
         if !self.reviews.contains_key(root) {
             let review = ide::load_review(project)?;
-            self.reviews.insert(root.to_string(), review);
-            self.show(project, root);
+            self.store(project, root, review);
         }
         Ok(&self.reviews[root])
     }
@@ -72,27 +69,24 @@ impl CodeReviewPlugin {
         let mut review = ide::load_review(project)?;
         change(&mut review, &mut UuidGenerator);
         ide::save_review(project, &review)?;
-        self.reviews.insert(root.to_string(), review);
-        self.show(project, root);
+        self.store(project, root, review);
         Ok(())
     }
 
     /// Reloads a review changed on disk.
     fn reload(&mut self, project: &Project, root: &str) {
         match ide::load_review(project) {
-            Ok(review) => {
-                self.reviews.insert(root.to_string(), review);
-                self.show(project, root);
-            }
+            Ok(review) => self.store(project, root, review),
             Err(e) => host::log(LogLevel::Warn, &format!("cannot reload the review of {root}: {e}")),
         }
     }
 
-    /// Updates what shows the review: editor markers and the tool window.
-    fn show(&mut self, project: &Project, root: &str) {
-        let previous = self.decorated.remove(root).unwrap_or_default();
-        let files = ide::decorate(project, root, &self.reviews[root], &previous);
-        self.decorated.insert(root.to_string(), files);
+    /// Keeps `review` as the project's current review and updates what shows
+    /// it: editor markers (cleared on the files the previous one marked) and
+    /// the tool window.
+    fn store(&mut self, project: &Project, root: &str, review: Review) {
+        let previous = self.reviews.insert(root.to_string(), review).map(|r| r.commented_files()).unwrap_or_default();
+        ide::decorate(project, root, &self.reviews[root], &previous);
         host::refresh_view(REVIEW_VIEW);
     }
 
@@ -108,20 +102,21 @@ impl CodeReviewPlugin {
     }
 
     fn open_dialog(&mut self, dialog: DialogId, pending: Pending) -> Result<(), Error> {
+        // Checked first: a dialog that can't show its content does not open.
+        let init = self.dialog_init(&pending)?;
         let state = serde_json::to_string(&pending).expect("pending dialogs serialise");
         host::storage::set(&dialog.storage_key(), &state)?;
         host::reveal_view(dialog.as_str())?;
-        // A dialog that is already open does not load again: send it the new
-        // content too (a page still loading asks for it with `ready`).
-        if let Ok(init) = self.dialog_init(&pending) {
-            let _ = host::post_view_message(dialog.as_str(), &init.to_json());
-        }
+        // A dialog that is already open does not load again, so it gets the new
+        // content now. A page still loading misses it and asks with `ready`.
+        let _ = host::post_view_message(dialog.as_str(), &init.to_json());
         Ok(())
     }
 
-    fn pending(dialog: DialogId) -> Option<Pending> {
-        let state = host::storage::get(&dialog.storage_key()).ok().flatten()?;
-        serde_json::from_str(&state).ok()
+    /// What `dialog` is open for; `None` once it was submitted or closed.
+    fn pending(dialog: DialogId) -> Result<Option<Pending>, Error> {
+        let Some(state) = host::storage::get(&dialog.storage_key())? else { return Ok(None) };
+        serde_json::from_str(&state).map(Some).map_err(|e| Error::Failed(format!("dialog state: {e}")))
     }
 
     /// The project a dialog was opened for.
@@ -185,7 +180,13 @@ impl CodeReviewPlugin {
         let ViewEvent::Message(message) = event else { return Ok(()) };
         let message: PageMessage =
             serde_json::from_str(&message).map_err(|e| Error::Invalid(format!("dialog message: {e}")))?;
-        let Some(pending) = Self::pending(dialog) else { return Ok(()) };
+        let pending = match (Self::pending(dialog)?, &message) {
+            (Some(pending), _) => pending,
+            (None, PageMessage::Submit { text, .. }) if !text.trim().is_empty() => {
+                return Err(Error::NotFound(format!("This dialog expired; your comment was not saved: {text}")));
+            }
+            (None, _) => return Ok(()),
+        };
         let project = Self::dialog_project(ctx, &pending)?;
         let root = pending.project_root.clone();
         self.review(&project, &root)?;
@@ -268,6 +269,8 @@ impl CodeReviewPlugin {
 
 impl Plugin for CodeReviewPlugin {
     fn activate(&mut self, _ctx: &Context) -> Result<(), Error> {
+        // An idle instance's markers outlive it; this one doesn't know them.
+        ide::clear_markers();
         host::subscribe_paths("files-changed", &[json::REVIEW_FILE])?;
         host::subscribe(EventKind::FileOpened)?;
         host::subscribe(EventKind::ProjectClosed)?;
@@ -350,7 +353,6 @@ impl Plugin for CodeReviewPlugin {
                 }
                 Event::ProjectClosed(root) => {
                     self.reviews.remove(root);
-                    self.decorated.remove(root);
                 }
                 _ => {}
             }

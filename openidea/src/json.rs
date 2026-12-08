@@ -83,6 +83,8 @@ impl From<&LineContext> for ExampleDto {
 /// Reads a review file's text. Empty text is a new review with `new_id`,
 /// as in the IntelliJ plugin.
 pub fn parse(text: &str, new_id: impl FnOnce() -> String) -> Result<Review, String> {
+    // Editors may save the file with a byte order mark.
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     if text.trim().is_empty() {
         return Ok(Review::new(new_id()));
     }
@@ -184,6 +186,12 @@ mod tests {
         let review = parse("  \n", || "new".into()).unwrap();
         assert_eq!(review.id, "new");
         assert!(review.is_empty());
+    }
+
+    #[test]
+    fn a_byte_order_mark_is_ignored() {
+        let review = parse(&format!("\u{feff}{INTELLIJ_REVIEW}"), || unreachable!()).unwrap();
+        assert_eq!(serialize(&review), INTELLIJ_REVIEW.trim_end());
     }
 
     #[test]

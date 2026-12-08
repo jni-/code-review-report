@@ -112,6 +112,11 @@
     var isText = mode === 'text';
     text.hidden = !isText;
     comment.hidden = isText;
+    // OpenIDEA's page can't focus a field before the user clicks; it sends
+    // the keys typed meanwhile to the `autofocus` field, so it must be the
+    // visible one.
+    text.toggleAttribute('autofocus', isText);
+    comment.toggleAttribute('autofocus', !isText);
     choicesBox.hidden = isText;
     importantBox.hidden = mode === 'choose';
     comment.setAttribute('placeholder', mode === 'choose' ? 'Filter' : '');
@@ -153,9 +158,10 @@
     if (event.key === 'Enter') { event.preventDefault(); pick(); }
   });
   document.addEventListener('keydown', function (event) {
-    if (event.key.toLowerCase() === 'i' && (event.ctrlKey || event.metaKey) && mode !== 'choose') {
+    if (event.key.toLowerCase() === 'i' && (event.ctrlKey || event.metaKey)) {
+      // Kept from the IDE in every mode; choose mode has no "important".
       event.preventDefault();
-      important.checked = !important.checked;
+      if (mode !== 'choose') { important.checked = !important.checked; }
     }
   });
   form.addEventListener('submit', function (event) { event.preventDefault(); submit(); });

@@ -168,9 +168,14 @@ fn markdown_escape(text: &str) -> String {
     out
 }
 
+/// Removes every marker of this plugin, in every project.
+pub fn clear_markers() {
+    let _ = host::clear_decorations(DECORATION_SET);
+}
+
 /// Marks the commented lines of every file of `review` and clears the files
-/// in `previous` that have no comment anymore. Returns the files marked.
-pub fn decorate(project: &Project, root: &str, review: &Review, previous: &[String]) -> Vec<String> {
+/// in `previous` that have no comment anymore.
+pub fn decorate(project: &Project, root: &str, review: &Review, previous: &[String]) {
     let files = review.commented_files();
     for stale in previous.iter().filter(|f| !files.contains(f)) {
         let _ = host::set_actionable_decorations(&absolute_path(root, stale), DECORATION_SET, &[]);
@@ -181,7 +186,6 @@ pub fn decorate(project: &Project, root: &str, review: &Review, previous: &[Stri
         let _ =
             host::set_actionable_decorations(&absolute_path(root, file), DECORATION_SET, &items.unwrap_or_default());
     }
-    files
 }
 
 #[cfg(test)]

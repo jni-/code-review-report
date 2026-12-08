@@ -33,8 +33,14 @@ pub fn kotlin_lines(s: &str) -> Vec<&str> {
     lines
 }
 
+/// Kotlin's `Char.isWhitespace()` on the JVM (`Character.isWhitespace ||
+/// isSpaceChar`): Rust's, plus U+001C–U+001F, minus U+0085.
+fn is_whitespace(c: char) -> bool {
+    (c.is_whitespace() && c != '\u{85}') || ('\u{1c}'..='\u{1f}').contains(&c)
+}
+
 fn is_blank(line: &str) -> bool {
-    line.chars().all(char::is_whitespace)
+    line.chars().all(is_whitespace)
 }
 
 /// Kotlin's private `reindent`: drops a blank first/last line, applies `cut`
@@ -59,14 +65,14 @@ fn reindent(s: &str, cut: impl Fn(&str) -> Option<String>) -> String {
 /// Kotlin's `String.trimMargin()` with the default `|` prefix.
 pub fn trim_margin(s: &str) -> String {
     reindent(s, |line| {
-        let first = line.char_indices().find(|(_, c)| !c.is_whitespace())?.0;
+        let first = line.char_indices().find(|&(_, c)| !is_whitespace(c))?.0;
         line[first..].strip_prefix('|').map(str::to_string)
     })
 }
 
 /// Kotlin's `String.trimIndent()`.
 pub fn trim_indent(s: &str) -> String {
-    let indent_width = |line: &str| line.chars().position(|c| !c.is_whitespace()).unwrap_or(line.chars().count());
+    let indent_width = |line: &str| line.chars().position(|c| !is_whitespace(c)).unwrap_or(line.chars().count());
     let min_indent = kotlin_lines(s).into_iter().filter(|line| !is_blank(line)).map(indent_width).min().unwrap_or(0);
     reindent(s, |line| Some(line.chars().skip(min_indent).collect()))
 }
@@ -108,6 +114,15 @@ mod tests {
     fn trim_indent_drops_blank_first_line_of_snippet() {
         // The IntelliJ plugin's snippets inherit this behaviour.
         assert_eq!(trim_indent("   \n  a\n    b"), "a\n  b");
+    }
+
+    #[test]
+    fn whitespace_is_kotlins() {
+        // On the JVM, U+001C–U+001F are whitespace and U+0085 is not.
+        assert_eq!(trim_indent("\u{1c}a\n\u{1c}b"), "a\nb");
+        assert_eq!(trim_indent("\u{85}a\n\u{85}b"), "\u{85}a\n\u{85}b");
+        assert_eq!(trim_margin("\u{1f}|a"), "a");
+        assert_eq!(trim_margin("\u{85}|a"), "\u{85}|a");
     }
 
     #[test]

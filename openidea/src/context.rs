@@ -22,11 +22,11 @@ pub fn absolute_path(root: &str, relative: &str) -> String {
 /// The context of a comment on the 0-based lines `first..=last` of a document:
 /// 1-based lines, and a snippet of the lines around them, de-indented.
 pub fn extract(file_path: &str, text: &str, first: u32, last: u32) -> LineContext {
-    let (first, last) = (first.min(last), first.max(last));
     let lines: Vec<&str> = text.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l)).collect();
     let last_line = lines.len() as u32 - 1;
-    let from = first.saturating_sub(SNIPPET_RANGE_AROUND).min(last_line);
-    let to = (last + SNIPPET_RANGE_AROUND).min(last_line).max(from);
+    let (first, last) = (first.min(last).min(last_line), first.max(last).min(last_line));
+    let from = first.saturating_sub(SNIPPET_RANGE_AROUND);
+    let to = last.saturating_add(SNIPPET_RANGE_AROUND).min(last_line);
     let snippet = lines[from as usize..=to as usize].join("\n");
     LineContext {
         file_path: file_path.to_string(),
@@ -69,6 +69,13 @@ mod tests {
 
         assert_eq!((ctx.line_start, ctx.line_end), (2, 5));
         assert_eq!(ctx.snippet, (1..=5).map(|n| format!("line {n}")).collect::<Vec<_>>().join("\n"));
+    }
+
+    #[test]
+    fn selections_past_the_end_stay_in_the_document() {
+        let ctx = extract("/A.java", "a\nb", 7, u32::MAX);
+        assert_eq!((ctx.line_start, ctx.line_end), (2, 2));
+        assert_eq!(ctx.snippet, "a\nb");
     }
 
     #[test]

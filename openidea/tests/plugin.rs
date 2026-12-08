@@ -240,3 +240,43 @@ fn reviews_changed_elsewhere_are_reloaded() {
         assert!(html.contains("From IntelliJ"), "{html}");
     }
 }
+
+#[test]
+fn markers_left_by_a_reclaimed_instance_are_cleared() {
+    let (host, mut plugin) = setup();
+    plugin.run_command(command::ADD_LINE_COMMENT, &host.invocation(), None).unwrap();
+    answer_dialog(&host, &mut plugin, "line-comment", r#"{"type":"submit","text":"Magic number"}"#);
+    assert_eq!(host.actionable_decorations().len(), 1);
+
+    // OpenIDEA reclaims the idle instance but keeps its markers; meanwhile the
+    // comment is deleted elsewhere. The next instance must not keep its marker.
+    host.add_file(json::REVIEW_FILE, r#"{"id":"r","lineComments":[],"repeatedComments":[],"generalComments":[]}"#);
+    let mut next = CodeReviewPlugin::default();
+    next.activate(&host.context("ca.ulaval.glo4002.codereview")).unwrap();
+
+    assert!(host.actionable_decorations().values().all(Vec::is_empty), "{:?}", host.actionable_decorations());
+}
+
+#[test]
+fn a_comment_submitted_to_an_expired_dialog_is_reported() {
+    let (host, mut plugin) = setup();
+    plugin.run_command(command::ADD_GENERAL_COMMENT, &host.invocation(), None).unwrap();
+    let closed = ViewEvent::Other { kind: "closed".into(), data: "{}".into() };
+    plugin.handle("general-comment", closed, &host.invocation()).unwrap();
+
+    let submit = r#"{"type":"submit","text":"Bon travail"}"#;
+    let error = plugin.handle("general-comment", ViewEvent::Message(submit.into()), &host.invocation()).unwrap_err();
+
+    assert!(error.to_string().contains("Bon travail"), "{error}");
+}
+
+#[test]
+fn editing_a_deleted_comment_opens_no_dialog() {
+    let (host, mut plugin) = setup();
+
+    let error = plugin.run_command(command::EDIT_COMMENT, &host.invocation(), Some("gone")).unwrap_err();
+
+    assert!(error.to_string().contains("deleted"), "{error}");
+    assert!(host.revealed_views().is_empty());
+    assert!(host.storage().is_empty());
+}
