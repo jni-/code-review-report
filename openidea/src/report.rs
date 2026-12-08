@@ -8,7 +8,7 @@
 
 use crate::model::{GeneralComment, LineComment, LineContext, RepeatedComment, Review, SNIPPET_RANGE_AROUND};
 use crate::text::{escape_html as esc, trim_margin};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 const CSS: &str = include_str!("report/report.css");
 const JS: &str = include_str!("report/report.js");
@@ -17,7 +17,7 @@ const JS: &str = include_str!("report/report.js");
 pub const REPORT_PATH: &str = "review-html/index.html";
 
 /// The report of `review` for project `project_name`; `generated_at` is shown
-/// in the footer (`yyyy-MM-dd HH:mm`).
+/// in the footer (see [`format_utc`]).
 pub fn build(project_name: &str, review: &Review, generated_at: &str) -> String {
     let mut body = String::new();
     body.push_str(&top_bar(project_name, review));
@@ -60,15 +60,13 @@ fn plural(count: usize) -> &'static str {
 }
 
 fn top_bar(project_name: &str, review: &Review) -> String {
-    let mut files: Vec<&str> = review
+    let file_count = review
         .line_comments
         .iter()
         .map(|c| c.context.file_name())
         .chain(review.repeated_comments.iter().flat_map(|r| r.examples.iter().map(LineContext::file_name)))
-        .collect();
-    files.sort_unstable();
-    files.dedup();
-    let file_count = files.len();
+        .collect::<HashSet<_>>()
+        .len();
     let comment_count = review.general_comments.len() + review.repeated_comments.len() + review.line_comments.len();
     let name = esc(project_name);
     let (comments_s, files_s) = (plural(comment_count), plural(file_count));
@@ -97,11 +95,7 @@ fn general_section(comments: &[GeneralComment]) -> String {
     if comments.is_empty() {
         return String::new();
     }
-    let items = comments
-        .iter()
-        .map(|c| comment_row(&esc(&c.comment), c.is_important, None, Some(default_tag(c.is_important))))
-        .collect::<Vec<_>>()
-        .join("\n");
+    let items = join_lines(comments.iter().map(|c| comment_row(&esc(&c.comment), c.is_important, None, true)));
     trim_margin(&format!(
         "
             |<section class='card' id='general-comments'>
@@ -118,31 +112,25 @@ fn repeated_section(comments: &[RepeatedComment]) -> String {
     if comments.is_empty() {
         return String::new();
     }
-    let items = comments
-        .iter()
-        .map(|repeated| {
-            let mut examples: Vec<&LineContext> = repeated.examples.iter().collect();
-            examples.sort_by(|a, b| a.file_name().cmp(b.file_name()).then(a.line_start.cmp(&b.line_start)));
-            let examples = examples
-                .into_iter()
-                .map(|context| {
-                    // No badge and no tag: examples follow their parent comment's importance
-                    // and must not be filtered independently of it.
-                    comment_row(
-                        &format!("<span class='file-ref'>{}:{}</span>", esc(context.file_name()), context.line_range()),
-                        false,
-                        Some(context),
-                        None,
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join("\n");
-            let important_class = if repeated.is_important { " important" } else { "" };
-            let tag = default_tag(repeated.is_important);
-            let badge = important_badge(repeated.is_important);
-            let text = esc(&repeated.comment);
-            trim_margin(&format!(
-                "
+    let items = join_lines(comments.iter().map(|repeated| {
+        let mut examples: Vec<&LineContext> = repeated.examples.iter().collect();
+        examples.sort_by(|a, b| a.file_name().cmp(b.file_name()).then(a.line_start.cmp(&b.line_start)));
+        let examples = join_lines(examples.into_iter().map(|context| {
+            // No badge and no tag: examples follow their parent comment's importance
+            // and must not be filtered independently of it.
+            comment_row(
+                &format!("<span class='file-ref'>{}:{}</span>", esc(context.file_name()), context.line_range()),
+                false,
+                Some(context),
+                false,
+            )
+        }));
+        let important_class = if repeated.is_important { " important" } else { "" };
+        let tag = default_tag(repeated.is_important);
+        let badge = important_badge(repeated.is_important);
+        let text = esc(&repeated.comment);
+        trim_margin(&format!(
+            "
             |    <li class='repeated-comment{important_class}' data-tag='{tag}'>
             |      <div class='comment-line'>{badge}<span class='comment-text'>{text}</span></div>
             |      <ul class='comment-list examples'>
@@ -150,10 +138,8 @@ fn repeated_section(comments: &[RepeatedComment]) -> String {
             |      </ul>
             |    </li>
             "
-            ))
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
+        ))
+    }));
     trim_margin(&format!(
         "
             |<section class='card' id='repeated-comments'>
@@ -175,28 +161,21 @@ fn files_section(comments: &[LineComment]) -> String {
     for comment in comments {
         by_file.entry(comment.context.file_name()).or_default().push(comment);
     }
-    let cards = by_file
-        .into_iter()
-        .enumerate()
-        .map(|(index, (file_name, mut file_comments))| {
-            file_comments.sort_by_key(|c| c.context.line_start);
-            let items = file_comments
-                .iter()
-                .map(|c| {
-                    comment_row(
-                        &format!("{} <span class='file-ref'>l. {}</span>", esc(&c.comment), c.context.line_range()),
-                        c.is_important,
-                        Some(&c.context),
-                        Some(default_tag(c.is_important)),
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join("\n");
-            let open = if index == 0 { " open" } else { "" };
-            let name = esc(file_name);
-            let count = file_comments.len();
-            trim_margin(&format!(
-                "
+    let cards = join_lines(by_file.into_iter().enumerate().map(|(index, (file_name, mut file_comments))| {
+        file_comments.sort_by_key(|c| c.context.line_start);
+        let items = join_lines(file_comments.iter().map(|c| {
+            comment_row(
+                &format!("{} <span class='file-ref'>l. {}</span>", esc(&c.comment), c.context.line_range()),
+                c.is_important,
+                Some(&c.context),
+                true,
+            )
+        }));
+        let open = if index == 0 { " open" } else { "" };
+        let name = esc(file_name);
+        let count = file_comments.len();
+        trim_margin(&format!(
+            "
                 |  <details class='file-card'{open}>
                 |    <summary><span class='file-name'>{name}</span><span class='count-badge'>{count}</span></summary>
                 |    <ul class='comment-list'>
@@ -204,10 +183,8 @@ fn files_section(comments: &[LineComment]) -> String {
                 |    </ul>
                 |  </details>
                 "
-            ))
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
+        ))
+    }));
     trim_margin(&format!(
         "
             |<section id='file-reviews'>
@@ -218,21 +195,27 @@ fn files_section(comments: &[LineComment]) -> String {
     ))
 }
 
+fn join_lines(items: impl Iterator<Item = String>) -> String {
+    items.collect::<Vec<_>>().join("\n")
+}
+
 /// The Kotlin default of `commentRow`'s `tag` parameter.
 fn default_tag(is_important: bool) -> &'static str {
     if is_important { "Important" } else { "" }
 }
 
-fn comment_row(content_html: &str, is_important: bool, snippet: Option<&LineContext>, tag: Option<&str>) -> String {
+/// Kotlin's `commentRow`; `tagged` rows carry their default `data-tag`, the
+/// one the report's filters use.
+fn comment_row(content_html: &str, is_important: bool, snippet: Option<&LineContext>, tagged: bool) -> String {
     let mut row = String::new();
-    let tag_attribute = tag.map(|t| format!(" data-tag='{t}'")).unwrap_or_default();
+    let tag_attribute = if tagged { format!(" data-tag='{}'", default_tag(is_important)) } else { String::new() };
     row.push_str(&format!(
         "<li class='comment{}{}'{tag_attribute}>",
         if is_important { " important" } else { "" },
         if snippet.is_some() { " has-snippet" } else { "" },
     ));
     row.push_str("<div class='comment-line'>");
-    row.push_str(&important_badge(is_important));
+    row.push_str(important_badge(is_important));
     row.push_str(&format!("<span class='comment-text'>{content_html}</span>"));
     row.push_str("</div>");
 
@@ -256,8 +239,8 @@ fn comment_row(content_html: &str, is_important: bool, snippet: Option<&LineCont
     row
 }
 
-fn important_badge(is_important: bool) -> String {
-    if is_important { "<span class='badge-important'>Important</span>".into() } else { String::new() }
+fn important_badge(is_important: bool) -> &'static str {
+    if is_important { "<span class='badge-important'>Important</span>" } else { "" }
 }
 
 fn lang_for(extension: Option<&str>) -> &'static str {
@@ -290,7 +273,7 @@ fn snippet_panel() -> String {
     )
 }
 
-/// `yyyy-MM-dd HH:mm` of a Unix time in UTC (plugins have no time zone).
+/// `yyyy-MM-dd HH:mm UTC` of a Unix time (plugins have no time zone).
 pub fn format_utc(unix_seconds: u64) -> String {
     let days = (unix_seconds / 86_400) as i64;
     let seconds_of_day = unix_seconds % 86_400;
@@ -389,6 +372,32 @@ mod tests {
         assert!(html.contains("<span class='stats'>0 commentaire &middot; 0 fichier</span>"));
         assert!(!html.contains("general-comments'") && !html.contains("id='file-reviews'"));
         assert!(html.contains("</header>\n<main class='layout'>\n<div class='content'>\n<footer id='footer'>"));
+    }
+
+    /// The Kotlin builder's report of `tests/fixtures/report.review.json`,
+    /// footer date masked: see "Report golden test" in `openidea/README.md`.
+    #[test]
+    #[ignore = "needs tests/fixtures/report.html from the Kotlin builder: see openidea/README.md"]
+    fn matches_the_kotlin_report() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/report.html");
+        let expected = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+        let review = crate::json::parse(include_str!("../tests/fixtures/report.review.json")).unwrap();
+
+        assert_eq!(build("code-review-report", &review, "DATE"), expected);
+    }
+
+    /// Kotlin's report goes through nested `trimMargin()` calls, so a snippet
+    /// line starting with `|` (after blanks) loses its margin and the `|`.
+    /// Kept on purpose: see "Known differences" in `openidea/README.md`.
+    #[test]
+    fn snippet_lines_starting_with_a_bar_lose_it_as_in_kotlin() {
+        let mut review = Review::new();
+        let snippet = "int a;\n    |b\nc |d";
+        review.add_line_comment("x", false, LineContext { snippet: snippet.into(), ..context("/A.java", 2, 2) });
+
+        let html = build("tp1", &review, "now");
+
+        assert!(html.contains(">int a;\nb\nc |d</div>"));
     }
 
     #[test]

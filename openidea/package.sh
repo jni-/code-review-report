@@ -10,13 +10,10 @@ cargo build --release --target wasm32-wasip2
 mkdir -p dist
 cp target/wasm32-wasip2/release/code_review_report.wasm dist/plugin.wasm
 
+# The first `id` and `version` lines are the [plugin] table's. `cargo test`
+# (src/manifest.rs) checks that this version matches Cargo.toml's.
 id=$(sed -n 's/^id = "\(.*\)"$/\1/p' plugin.toml | head -n 1)
 version=$(sed -n 's/^version = "\(.*\)"$/\1/p' plugin.toml | head -n 1)
-cargo_version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
-if [[ "$version" != "$cargo_version" ]]; then
-  echo "plugin.toml version $version differs from Cargo.toml version $cargo_version" >&2
-  exit 1
-fi
 
 package=build/package
 archive="build/$id-$version.oiplugin"

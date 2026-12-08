@@ -164,8 +164,9 @@ pub fn serialize(review: &Review) -> String {
 mod tests {
     use super::*;
 
-    /// Written by the IntelliJ plugin (this repository's own `.review.json`).
-    const INTELLIJ_REVIEW: &str = include_str!("../../.review.json");
+    /// Written by the IntelliJ plugin: a frozen copy of this repository's
+    /// `.review.json`, so reviewing the repository doesn't break the tests.
+    const INTELLIJ_REVIEW: &str = include_str!("../tests/fixtures/intellij.review.json");
 
     #[test]
     fn reads_and_rewrites_an_intellij_review_unchanged() {

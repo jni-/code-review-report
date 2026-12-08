@@ -28,6 +28,8 @@ mod text;
 
 #[cfg(test)]
 mod intellij_parity;
+#[cfg(test)]
+mod manifest;
 
 pub use model::Review;
 

@@ -5,16 +5,23 @@
 //! They run inside an OpenIDEA source checkout, as a module of its
 //! `crates/ide-host/tests/plugins.rs`, to reuse that file's `fixture`. See
 //! "Testing in OpenIDEA's plugin host" in the README. Run `./package.sh` first:
-//! they install `build/package`.
+//! they install `build/package`, named by the `CODEREVIEW_PACKAGE` variable.
+//!
+//! What the SDK's mock already covers is tested in `tests/plugin.rs`, and the
+//! manifest's contents in `src/manifest.rs`; these tests cover what only the
+//! real host proves: it accepts the package, runs the flows, and reports
+//! changes made outside the plugin.
 
 use super::*;
 use serde_json::{Value, json};
 
 const ID: &str = "ca.ulaval.glo4002.codereview";
 
-/// `build/package` of this plugin, found from this file's own path.
+/// The unpacked plugin that `./package.sh` leaves in `openidea/build/package`.
 fn package() -> PathBuf {
-    Path::new(file!()).parent().unwrap().join("../build/package")
+    std::env::var_os("CODEREVIEW_PACKAGE")
+        .map(PathBuf::from)
+        .expect("set CODEREVIEW_PACKAGE to the absolute path of openidea/build/package")
 }
 
 fn source() -> String {
@@ -108,49 +115,6 @@ fn decorated_lines(f: &Fixture) -> Vec<(u32, u32)> {
 }
 
 #[test]
-fn codereview_manifest_registers_every_contribution() {
-    let f = setup();
-    assert_eq!(
-        f.command_titles(ID),
-        [
-            "Add Line Comment",
-            "Add Example to Repeated Comment",
-            "Add General Comment",
-            "Generate Report",
-            "Show Review",
-            "Show Comment in Review",
-            "Edit Comment"
-        ]
-    );
-    let mut keys: Vec<_> = f
-        .host
-        .ui_items("keymaps")
-        .into_iter()
-        .filter(|k| k.plugin_id == ID)
-        .map(|k| (k.decl["command"].as_str().unwrap().to_owned(), k.decl["key"].as_str().unwrap().to_owned()))
-        .collect();
-    keys.sort();
-    assert_eq!(
-        keys,
-        [
-            ("add-general-comment".to_owned(), "Ctrl+Alt+Shift+4".to_owned()),
-            ("add-line-comment".to_owned(), "Ctrl+Alt+Shift+6".to_owned()),
-            ("add-repeated-comment".to_owned(), "Ctrl+Alt+Shift+5".to_owned()),
-        ]
-    );
-    for point in ["menus", "views", "dialogs", "settings", "markerIcons"] {
-        assert!(f.host.ui_items(point).iter().any(|i| i.plugin_id == ID), "no {point}");
-    }
-    let dialogs: Vec<_> = f.host.ui_items("dialogs").into_iter().filter(|d| d.plugin_id == ID).map(|d| d.key).collect();
-    assert_eq!(dialogs.len(), 4, "{dialogs:?}");
-    let settings = f.host.ui_items("settings").into_iter().find(|s| s.plugin_id == ID).unwrap();
-    let props = settings.decl["properties"].as_array().unwrap();
-    let rules = props.iter().find(|p| p["key"] == "predefinedComments").expect("predefinedComments");
-    assert_eq!(rules["default"].as_array().unwrap().len(), 72);
-    assert_eq!(f.host.assets(ID, "markerIcon/").unwrap().len() >= 2, true);
-}
-
-#[test]
 fn codereview_full_review_flow() {
     let f = setup();
 
@@ -164,7 +128,7 @@ fn codereview_full_review_flow() {
     assert_eq!(messages.len(), 1, "{messages:?}");
     assert_eq!(messages[0].1["mode"], "line");
     assert_eq!(messages[0].1["subtitle"], "Adding line comment for A.java:3-4");
-    assert_eq!(messages[0].1["choices"].as_array().unwrap().len(), 72);
+    assert!(!messages[0].1["choices"].as_array().unwrap().is_empty(), "the default predefined comments");
     send(&f, "line-comment", json!({"type": "ready"}));
     let (_, messages) = ui_events(&f);
     assert_eq!(messages[0].0, "line-comment");
@@ -285,29 +249,13 @@ fn codereview_full_review_flow() {
     let message = run_with(&f, "generate-report", None, None).unwrap();
     assert_eq!(message.as_deref(), Some("Report written to review-html/index.html"));
     let report = std::fs::read_to_string(f.project.join("review-html/index.html")).unwrap();
-    assert!(report.starts_with("<!DOCTYPE html>") || report.starts_with("<html"), "{}", &report[..80]);
+    assert!(report.starts_with("<!DOCTYPE html>\n"), "{}", &report[..80]);
     assert!(report.contains("Bad name") && report.contains("Great tests"));
 
     // Nothing failed inside the plugin.
     let stats = f.host.info_of(ID).unwrap().stats;
     assert_eq!(stats.errors, 0, "{stats:?}");
     assert_eq!(f.status(ID), PluginStatus::Active);
-}
-
-#[test]
-fn codereview_uses_the_users_predefined_comments() {
-    let f = setup();
-    let mut values = serde_json::Map::new();
-    values.insert("predefinedComments".into(), json!(["Custom rule", "Another"]));
-    f.workspace.settings.lock().insert(ID.into(), values.clone());
-    f.workspace.global_settings.lock().insert(ID.into(), values);
-    let e = editor(&f, 0, 0);
-    f.take_events();
-    run_with(&f, "add-line-comment", None, Some(&e)).unwrap();
-    let (_, messages) = ui_events(&f);
-    let labels: Vec<_> =
-        messages[0].1["choices"].as_array().unwrap().iter().map(|c| c["label"].as_str().unwrap()).collect();
-    assert_eq!(labels, ["Custom rule", "Another"]);
 }
 
 #[test]

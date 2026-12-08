@@ -54,17 +54,20 @@ OpenIDEA's `openidea-plugin link` tool, then reloaded after each build.
 installs the packaged plugin in OpenIDEA's real plugin host instead (wasmtime,
 manifest validation, capabilities, events) and runs the whole review flow:
 every command and dialog, the tool window, gutter icons, editor highlights,
-settings, and reloading when `.review.json` changes elsewhere. They are not
-run by CI: they need an OpenIDEA source checkout, and its first build is long.
+and reloading when `.review.json` changes elsewhere. They are not run by CI:
+they need an OpenIDEA source checkout, and its first build is long.
 
 ```sh
 ./package.sh
+plugin=$PWD
+# Once: an OpenIDEA checkout next to this repository.
 git clone --depth 1 --branch v0.1.58 https://github.com/l0ng-ai/openidea ../../openidea-src
 cd ../../openidea-src
-# The tests reuse the fixture of the host's own plugin tests; use an absolute path.
-printf '\n#[path = "%s"]\nmod codereview_e2e;\n' "$OLDPWD/host-tests/codereview_e2e.rs" \
-  >> crates/ide-host/tests/plugins.rs
-cargo test -p ide-host --test plugins codereview
+# The tests reuse the fixture of the host's own plugin tests (added once).
+grep -q codereview_e2e crates/ide-host/tests/plugins.rs ||
+  printf '\n#[path = "%s"]\nmod codereview_e2e;\n' "$plugin/host-tests/codereview_e2e.rs" \
+    >> crates/ide-host/tests/plugins.rs
+CODEREVIEW_PACKAGE=$plugin/build/package cargo test -p ide-host --test plugins codereview
 ```
 
 Use the tag that `Cargo.toml` pins. Neither these tests nor `cargo test` run
@@ -119,7 +122,7 @@ SDK's mock IDE; `host-tests/` runs the package in OpenIDEA's own host.
 
 ### Shared with the IntelliJ plugin
 
-These are copies of the IntelliJ plugin's code. `tests/intellij_parity.rs`
+These are copies of the IntelliJ plugin's code. `src/intellij_parity.rs`
 fails when they drift apart:
 
 - `src/report/report.css` and `report.js` are the `css()` and `js()` strings of
@@ -128,10 +131,45 @@ fails when they drift apart:
 - The default predefined comments in `settings.schema.json` are
   `DEFAULT_RULES` of `SettingsPersistence.kt`.
 
-The report's HTML templates are ported by hand, line for line. The report
-tests check its structure, but no test compares it byte for byte with the
-Kotlin output, which needs an IntelliJ runtime. When changing
+The report's HTML templates are ported by hand, line for line. When changing
 `HtmlReviewBuilderV2.kt`, change `report.rs` the same way.
+
+`tests/fixtures/intellij.review.json` is a review written by the IntelliJ
+plugin; the tests check that it is read and written back byte for byte.
+
+### Report golden test
+
+`report::tests::matches_the_kotlin_report` compares the report of
+`tests/fixtures/report.review.json` with the Kotlin builder's, byte for byte.
+It is ignored until `tests/fixtures/report.html` exists. Generating that file
+needs the IntelliJ plugin's Gradle build (online, for the IntelliJ SDK) and
+`tests/fixtures/golden/GoldenReport.kt`. This procedure has not been run yet,
+so expect to adjust it the first time. From the repository root:
+
+```sh
+git worktree add ../golden-report HEAD
+cd ../golden-report
+mkdir -p src/main/kotlin/golden
+cp openidea/tests/fixtures/golden/GoldenReport.kt src/main/kotlin/golden/
+cat >> build.gradle.kts <<'EOF'
+tasks.register<JavaExec>("goldenReport") {
+    dependsOn("classes")
+    classpath = sourceSets["main"].runtimeClasspath + sourceSets["main"].compileClasspath
+    mainClass.set("golden.GoldenReportKt")
+    args("openidea/tests/fixtures/report.review.json", "code-review-report", "report.html", "escape.json")
+}
+EOF
+./gradlew goldenReport
+cp report.html "$OLDPWD/openidea/tests/fixtures/report.html"
+cat escape.json
+cd - && git worktree remove --force ../golden-report
+cd openidea && cargo test -- --include-ignored
+```
+
+Commit `report.html` once the test passes, and remove the test's `#[ignore]`.
+`escape.json` shows how Jackson escapes control characters. If it writes
+uppercase hex (`\u001B`), `.review.json` files with such characters will not
+round-trip byte for byte, because `serde_json` writes `\u001b`.
 
 ### Known differences from the IntelliJ plugin
 
@@ -143,6 +181,11 @@ Kotlin output, which needs an IntelliJ runtime. When changing
 - Command and dialog texts are in English, as in the IntelliJ plugin; the
   report is in French in both.
 
-Both plugins also share one quirk: when the first line of a snippet is
-blank, the snippet drops it, so its line numbers in the report are off by one.
-The Rust port keeps this behaviour to produce the same reports.
+Both plugins also share these report quirks, which the Rust port keeps to
+produce the same reports:
+
+- When the first line of a snippet is blank, the snippet drops it, so its
+  line numbers in the report are off by one.
+- A snippet line starting with `|` (after blanks) loses it: the templates go
+  through nested `trimMargin()` calls.
+- `'` is not escaped inside the report's `'…'` attributes.

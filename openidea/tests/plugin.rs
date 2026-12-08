@@ -52,7 +52,10 @@ fn adding_a_line_comment_through_its_dialog() {
 
     assert_eq!(init["mode"], "line");
     assert_eq!(init["subtitle"], "Adding line comment for A.java:4");
-    assert_eq!(init["choices"].as_array().unwrap().len(), 72);
+    // The defaults themselves are compared with Kotlin's in src/intellij_parity.rs.
+    let choices = init["choices"].as_array().unwrap();
+    assert!(!choices.is_empty(), "the default predefined comments are offered");
+    assert_eq!(choices[0]["key"], choices[0]["label"]);
     let saved = saved(&host);
     let comment = &saved.line_comments[0];
     assert_eq!(comment.comment, "Magic number / magic string [G25]");
@@ -149,16 +152,16 @@ fn closing_a_dialog_forgets_it() {
 #[test]
 fn reviews_written_by_intellij_are_kept_intact() {
     let (host, mut plugin) = setup();
-    let intellij = include_str!("../../.review.json").trim_end();
+    let intellij = include_str!("fixtures/intellij.review.json").trim_end();
     host.add_file(json::REVIEW_FILE, intellij);
 
     plugin.run_command(command::ADD_GENERAL_COMMENT, &host.invocation(), None).unwrap();
     answer_dialog(&host, &mut plugin, "general-comment", r#"{"type":"submit","text":"Merci"}"#);
 
-    let written = review_file(&host);
-    let prefix = &intellij[..intellij.len() - "[]}".len()];
-    assert!(written.starts_with(prefix), "existing comments are written back unchanged");
-    assert!(written.ends_with(r#","comment":"Merci","isImportant":false}]}"#));
+    let mut written = saved(&host);
+    let added = written.general_comments.pop().expect("the new comment is saved");
+    assert_eq!(added.comment, "Merci");
+    assert_eq!(json::serialize(&written), intellij, "existing comments are written back unchanged");
 }
 
 #[test]
