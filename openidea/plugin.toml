@@ -60,19 +60,20 @@ id = "edit-comment"
 title = "Edit Comment"
 category = "Code Review"
 
-# The IntelliJ plugin's shortcuts. OpenIDEA never lets a plugin take a
-# keystroke already in use: rebind them in Settings › Keymap if needed.
+# The IntelliJ plugin uses Ctrl+6/5/4, but OpenIDEA's default keymap binds
+# them to "go to bookmark" and drops a plugin keystroke that is taken. These
+# are free in every OpenIDEA 0.1.58 keymap preset, on macOS too.
 [[contributes.keymaps]]
 command = "add-line-comment"
-key = "Ctrl+6"
+key = "Ctrl+Alt+Shift+6"
 
 [[contributes.keymaps]]
 command = "add-repeated-comment"
-key = "Ctrl+5"
+key = "Ctrl+Alt+Shift+5"
 
 [[contributes.keymaps]]
 command = "add-general-comment"
-key = "Ctrl+4"
+key = "Ctrl+Alt+Shift+4"
 
 [[contributes.menus]]
 menu = "tools"

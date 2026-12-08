@@ -12,9 +12,9 @@ written in Rust against the OpenIDEA plugin SDK.
 
 | Action | Where | IntelliJ equivalent |
 |---|---|---|
-| Add Line Comment | Tools menu, editor context menu › Code Review, `Ctrl+6` | same |
-| Add Example to Repeated Comment | Tools menu, editor context menu, `Ctrl+5` | same |
-| Add General Comment | Tools menu, editor context menu, `Ctrl+4` | same |
+| Add Line Comment | Tools menu, editor context menu › Code Review, `Ctrl+Alt+Shift+6` | `Ctrl+6` |
+| Add Example to Repeated Comment | Tools menu, editor context menu, `Ctrl+Alt+Shift+5` | `Ctrl+5` |
+| Add General Comment | Tools menu, editor context menu, `Ctrl+Alt+Shift+4` | `Ctrl+4` |
 | Generate Report | Tools menu: writes `review-html/index.html` | same |
 | Review tool window | right side bar (Show Review): edit, delete, repeat, unrepeat, go to code | same |
 | Gutter icons on commented lines | click one to show its comment in the tool window | same |
@@ -25,8 +25,10 @@ In the line comment dialog, type to filter the predefined comments, use the
 arrow keys to move in the list and Enter to pick one. `Ctrl+I` toggles
 "important"; in the multi-line dialogs `Ctrl+Enter` confirms.
 
-**Shortcuts:** OpenIDEA never lets a plugin take a keystroke the IDE already
-uses. If `Ctrl+4/5/6` do nothing, bind the commands in Settings › Keymap
+**Shortcuts:** the IntelliJ plugin's `Ctrl+6/5/4` are "go to bookmark" in
+OpenIDEA's default keymap, and OpenIDEA drops a plugin shortcut that is already
+taken, so this version uses `Ctrl+Alt+Shift+6/5/4`, free in every keymap preset
+of OpenIDEA 0.1.58. To use other keys, rebind the commands in Settings › Keymap
 (search "Code Review").
 
 ## Building and installing
@@ -83,9 +85,10 @@ SDK's mock IDE.
 - *The tool window* is an `html` view. Its links post JSON actions to the
   plugin instead of the `command:args` URLs the Swing HTML viewer used.
 - *Gutter markers* are `gutter-actions` with the IntelliJ plugin's SVG icons.
-  OpenIDEA asks for them again when a file is edited, not when the review
-  changes, so commented lines are also marked with editor decorations, which
-  the plugin updates as soon as the review changes.
+  OpenIDEA asks for them again when a file is edited or its editor is shown
+  again (switching back to its tab), not when the review changes, and API 1.21
+  has no call to ask for a refresh. So commented lines are also marked with
+  editor decorations, which the plugin updates as soon as the review changes.
 - *Reloading on window focus* becomes a subscription to changes of
   `.review.json`. Every change also re-reads the file first, so edits made
   elsewhere (another IDE, git) are not overwritten.
